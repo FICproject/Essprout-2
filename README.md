@@ -1,11 +1,23 @@
-<div align="center">
+# ESSPROUT Platform (`essprout-platform`)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+India-first Job Portal, Recruitment Management, Career Services & HRMS Monorepo.
 
-  <h1>Built with AI Studio</h2>
+## Architecture
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Backend API**: `backend/` (`@essprout/api`) — Node.js, Express.js, TypeScript, Mongoose, Zod
+- **Web Applications**:
+  - `web-candidate/` — Public Landing Page & Candidate Portal
+  - `web-employer/` — Company Owner & Employer HR Portal
+  - `web-internal/` — Unified Internal HR, Managed Recruitment & HRMS Portal
+  - `web-super-admin/` — Platform Super Admin Portal
+- **Mobile Applications**:
+  - `mobile-candidate/` — Candidate React Native App
+  - `mobile-recruiter/` — Recruiter React Native App
+- **Shared Packages**: `packages/` (`ui`, `types`, `schemas`, `api-client`, `permissions`, `constants`, `utils`, `design-tokens`, `config-typescript`)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Getting Started
 
-</div>
+1. Copy `.env.example` to `.env` and fill in MongoDB Atlas, JWT, AWS S3, and Razorpay credentials.
+2. Install dependencies: `pnpm install`
+3. Run development servers: `pnpm dev`
+4. Run typecheck & tests: `pnpm typecheck && pnpm test`

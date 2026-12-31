@@ -1,0 +1,32 @@
+{
+  "name": "essprout-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "backend",
+    "candidate",
+    "employer",
+    "super-admin",
+    "mobile-*",
+    "packages/*"
+  ],
+  "description": "ESSPROUT - India-first Job Portal, Recruitment Management, Career Services & HRMS Monorepo",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "node scripts/build.mjs",
+    "start": "NODE_ENV=production tsx server.ts",
+    "lint": "npm run typecheck --workspace=@essprout/web-candidate",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "clean": "turbo run clean"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3",
+    "turbo": "^2.1.0",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ESSPROUT",
+  "description": "India-first Job Portal, Recruitment Management, Career Services & HRMS Platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
