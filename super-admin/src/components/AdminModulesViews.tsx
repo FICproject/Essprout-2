@@ -273,30 +273,30 @@ export function FinanceView({ section = 'plans' }: { section?: 'plans' | 'subscr
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
       {feedback && <div className="rounded-xl border border-[#1E354D]/30 bg-[#FFF4DC] p-3 text-xs text-[#152638]">{feedback}</div>}
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Employer Invoiced</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">{formatINR(summary?.employerInvoicedINR ?? 0)}</p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Employer Invoiced</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{formatINR(summary?.employerInvoicedINR ?? 0)}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Collected</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums text-[#152638]">{formatINR(summary?.employerCollectedINR ?? 0)}</p>
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Collected</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums text-[#152638] sm:text-xl">{formatINR(summary?.employerCollectedINR ?? 0)}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Outstanding</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums text-amber-700">{formatINR(summary?.employerOutstandingINR ?? 0)}</p>
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Outstanding</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums text-amber-700 sm:text-xl">{formatINR(summary?.employerOutstandingINR ?? 0)}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Overdue Invoices</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">{summary?.overdueInvoicesCount ?? 0}</p>
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Overdue Invoices</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{summary?.overdueInvoicesCount ?? 0}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Career Service Rev</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">{formatINR(summary?.candidateServicesRevenueINR ?? 0)}</p>
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Career Service Rev</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{formatINR(summary?.candidateServicesRevenueINR ?? 0)}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Refunds</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">{formatINR(summary?.refundedINR ?? 0)}</p>
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="truncate text-[11px] text-[#5C6460] sm:text-xs">Refunds</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{formatINR(summary?.refundedINR ?? 0)}</p>
         </div>
       </div>
 

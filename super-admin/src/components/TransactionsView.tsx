@@ -251,12 +251,12 @@ export function TransactionsView() {
             status, and IST date &amp; time.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
           <button
             type="button"
             onClick={loadTransactions}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2 text-xs font-semibold text-[#151515] hover:bg-[#F7F8F6] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2 text-xs font-semibold text-[#151515] hover:bg-[#F7F8F6] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -265,7 +265,7 @@ export function TransactionsView() {
             type="button"
             onClick={handleExportCsv}
             disabled={visible.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E354D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152638] disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1E354D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152638] disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
@@ -279,59 +279,59 @@ export function TransactionsView() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Total Transactions</p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums">{counts.total}</p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">Total Transactions</p>
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums sm:text-xl">{counts.total}</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">
             {counts.paidCount} paid • {counts.pendingCount} pending
             {counts.failedCount > 0 ? ` • ${counts.failedCount} failed` : ''}
           </p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Total Collected (Paid)</p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums text-[#1E354D]">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">Total Collected</p>
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums text-[#1E354D] sm:text-xl">
             {formatINR(counts.totalCollected)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">Across all plan &amp; service orders</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">All plan &amp; service orders</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Total Refunded ({counts.refundedCount})</p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums text-red-700">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">Refunded ({counts.refundedCount})</p>
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums text-red-700 sm:text-xl">
             {formatINR(counts.totalRefunded)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">Confirmed processed refunds</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">Processed refunds</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Net Collected</p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums text-emerald-700">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">Net Collected</p>
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums text-emerald-700 sm:text-xl">
             {formatINR(counts.netCollected)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">Collected minus refunded</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">Collected minus refunded</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">Candidate Payments ({counts.candidateCount})</p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums">
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">Candidate ({counts.candidateCount})</p>
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums sm:text-xl">
             {formatINR(counts.candidateCollected)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">Premium plans &amp; career services</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">Premium &amp; career services</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4">
-          <p className="text-xs text-[#5C6460]">
-            Employer Payments ({counts.employerAllCount})
+        <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
+          <p className="text-[11px] text-[#5C6460] sm:text-xs">
+            Employer ({counts.employerAllCount})
           </p>
-          <p className="mt-1 font-sans text-xl font-semibold lining-nums tabular-nums">
+          <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums sm:text-xl">
             {formatINR(counts.employerCollected)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5C6460]">
-            Company Owners ({counts.companyOwnerCount}) &amp; HR ({counts.employerHrCount})
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">
+            Owners ({counts.companyOwnerCount}) &amp; HR ({counts.employerHrCount})
           </p>
         </div>
       </div>
 
-      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
+      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-3 border-b border-[#E2E6E3] pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {(
               [
                 ['all', `All (${counts.total})`],
@@ -344,7 +344,7 @@ export function TransactionsView() {
                 key={key}
                 type="button"
                 onClick={() => setUserTypeFilter(key)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition sm:px-3.5 sm:text-xs ${
                   userTypeFilter === key
                     ? 'bg-[#1E354D] text-white'
                     : 'border border-[#E2E6E3] bg-white text-[#5C6460] hover:text-[#151515]'
@@ -355,21 +355,21 @@ export function TransactionsView() {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1 sm:w-60 sm:flex-none">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5C6460]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name, plan, invoice, ID..."
-                className="w-full rounded-xl border border-[#E2E6E3] py-1.5 pl-8 pr-3 text-xs focus:border-[#1E354D] focus:outline-none sm:w-56"
+                className="w-full rounded-xl border border-[#E2E6E3] py-2 pl-8 pr-3 text-xs focus:border-[#1E354D] focus:outline-none sm:py-1.5"
               />
             </div>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="rounded-xl border border-[#E2E6E3] bg-white px-3 py-1.5 text-xs font-medium text-[#151515] focus:border-[#1E354D] focus:outline-none"
+              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-xs font-medium text-[#151515] focus:border-[#1E354D] focus:outline-none sm:w-auto sm:py-1.5"
             >
               <option value="all">All Statuses</option>
               <option value="paid">Paid</option>
@@ -387,8 +387,71 @@ export function TransactionsView() {
             No matching transactions found.
           </p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-xs">
+          <>
+            {/* Mobile card list */}
+            <div className="mt-4 space-y-3 md:hidden">
+              {visible.map((p) => {
+                const userType = getUserType(p);
+                const company = getCompanyName(p);
+                const timestamp = p.purchasedAt || p.paidAt || p.createdAt;
+                return (
+                  <button
+                    key={p._id}
+                    type="button"
+                    onClick={() => setSelectedTx(p)}
+                    className="w-full space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-left text-xs transition hover:border-[#1E354D]/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-[#151515]">{getBuyerName(p)}</p>
+                        <p className="break-all text-[11px] text-[#5C6460]">
+                          {getBuyerEmail(p) || '—'}
+                        </p>
+                        {company && (
+                          <p className="truncate text-[11px] font-medium text-[#152638]">{company}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${getUserTypeBadgeClass(
+                          userType
+                        )}`}
+                      >
+                        {getUserTypeLabel(p)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 border-t border-[#E2E6E3] pt-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-[#151515]">
+                          {p.planName || String(p.purpose || '').replace(/_/g, ' ')}
+                        </p>
+                        <p className="truncate font-mono text-[10px] text-[#5C6460]">
+                          {p.invoiceNumber || '—'}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-semibold tabular-nums text-[#151515]">
+                          {formatINR(p.amountINR ?? 0)}
+                        </p>
+                        <span
+                          className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusBadgeClass(
+                            p.status
+                          )}`}
+                        >
+                          {getStatusLabel(p.status)}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-[#5C6460]">
+                      {timestamp ? formatDateTimeIST(timestamp) : '—'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="mt-4 hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[900px] text-left text-xs">
               <thead className="border-b border-[#E2E6E3] text-[#5C6460]">
                 <tr>
                   <th className="py-2.5 pr-3 font-semibold">Invoice</th>
@@ -483,6 +546,7 @@ export function TransactionsView() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

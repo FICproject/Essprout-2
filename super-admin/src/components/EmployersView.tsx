@@ -28,6 +28,7 @@ interface CompanyRow {
 export function EmployersView() {
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
+  const [searchField, setSearchField] = useState<'all' | 'company' | 'owner' | 'email'>('all');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -123,15 +124,36 @@ export function EmployersView() {
 
       <div className="w-full min-w-0 sm:rounded-2xl sm:border sm:border-[#E2E6E3] sm:bg-white sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E2E6E3] bg-white p-3 sm:gap-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0">
-          <div className="relative w-full min-w-0 sm:w-80">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C6460]" />
-            <input
-              type="text"
-              placeholder="Search company, owner, email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] py-2 pl-9 pr-3.5 text-sm focus:border-[#1E354D] focus:outline-none"
-            />
+          <div className="flex w-full min-w-0 flex-1 flex-col gap-2 sm:max-w-xl sm:flex-row sm:items-center">
+            <select
+              aria-label="Search field"
+              value={searchField}
+              onChange={(e) => setSearchField(e.target.value as 'all' | 'company' | 'owner' | 'email')}
+              className="w-full shrink-0 rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm text-[#151515] focus:border-[#1E354D] focus:outline-none sm:w-40"
+            >
+              <option value="all">All Fields</option>
+              <option value="company">Company</option>
+              <option value="owner">Owner</option>
+              <option value="email">Email</option>
+            </select>
+            <div className="relative w-full min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C6460]" />
+              <input
+                type="text"
+                placeholder={
+                  searchField === 'company'
+                    ? 'Search company name...'
+                    : searchField === 'owner'
+                    ? 'Search owner name...'
+                    : searchField === 'email'
+                    ? 'Search email address...'
+                    : 'Search...'
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full min-w-0 rounded-xl border border-[#E2E6E3] py-2 pl-9 pr-3.5 text-sm focus:border-[#1E354D] focus:outline-none"
+              />
+            </div>
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto sm:gap-3">
             <select
@@ -173,10 +195,18 @@ export function EmployersView() {
                 .filter((c) => {
                   const q = search.trim().toLowerCase();
                   if (!q) return true;
+                  const companyName = (c.name || '').toLowerCase();
+                  const ownerName = (c.ownerId?.fullName || '').toLowerCase();
+                  const ownerEmail = (c.ownerId?.email || '').toLowerCase();
+                  const companyEmail = (c.email || '').toLowerCase();
+                  if (searchField === 'company') return companyName.includes(q);
+                  if (searchField === 'owner') return ownerName.includes(q);
+                  if (searchField === 'email') return ownerEmail.includes(q) || companyEmail.includes(q);
                   return (
-                    (c.name || '').toLowerCase().includes(q) ||
-                    (c.ownerId?.fullName || '').toLowerCase().includes(q) ||
-                    (c.ownerId?.email || '').toLowerCase().includes(q) ||
+                    companyName.includes(q) ||
+                    ownerName.includes(q) ||
+                    ownerEmail.includes(q) ||
+                    companyEmail.includes(q) ||
                     (c.location || '').toLowerCase().includes(q)
                   );
                 })

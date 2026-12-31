@@ -38,7 +38,7 @@ export default function JobsPage() {
   const [category, setCategory] = useState(searchParams.get('category') || '');
   const [jobType, setJobType] = useState(searchParams.get('jobType') || '');
   const [salaryMin, setSalaryMin] = useState(searchParams.get('salaryMin') || '');
-  const [classification, setClassification] = useState(searchParams.get('classification') || 'normal');
+  const [classification, setClassification] = useState(searchParams.get('classification') || '');
   const [selectedJob, setSelectedJob] = useState<JobSummary | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [detailJob, setDetailJob] = useState<JobSummary | null>(null);
@@ -58,7 +58,7 @@ export default function JobsPage() {
           category: category || undefined,
           jobType: jobType || undefined,
           salaryMin: salaryMin || undefined,
-          classification: classification || 'normal',
+          classification: classification || undefined,
         },
       });
       setJobs(Array.isArray(data?.data) ? data.data : []);
@@ -70,7 +70,7 @@ export default function JobsPage() {
   }
 
   useEffect(() => {
-    setClassification(searchParams.get('classification') || 'normal');
+    setClassification(searchParams.get('classification') || '');
   }, [searchParams]);
 
   useEffect(() => {
@@ -140,9 +140,6 @@ export default function JobsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    setClassification(searchParams.get('classification') || 'normal');
-  }, [searchParams]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -288,7 +285,7 @@ export default function JobsPage() {
                   setLocation('');
                   setCategory('');
                   setJobType('');
-                  setClassification('normal');
+                  setClassification('');
                   setSalaryMin('');
                 }}
                 className={`${mobileFiltersOpen ? 'inline-flex' : 'hidden'} shrink-0 text-xs font-semibold text-[#079B55] hover:underline lg:inline-flex`}

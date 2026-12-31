@@ -107,7 +107,7 @@ export default function LandingPage() {
 
     setHotJobsLoading(true);
     setHotJobsError(null);
-    fetch(`${API_URL}/jobs?classification=hot&limit=3`)
+    fetch(`${API_URL}/jobs?classification=hot&limit=6`)
       .then((r) => r.json())
       .then((res) => {
         if (res?.success && Array.isArray(res.data)) {
@@ -445,108 +445,198 @@ export default function LandingPage() {
               View All Jobs <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
-          {hotJobs.length === 0 ? (
-            <div className="mt-10 rounded-2xl border border-[#E2E6E3] bg-[#F7F8F6] p-10 text-center">
-              <p className="text-sm font-medium text-[#151515]">No featured or hot jobs published right now.</p>
-              <Link
-                to="/jobs"
-                className="mt-3 inline-block rounded-lg bg-[#079B55] px-4 py-2 text-xs font-semibold text-white hover:bg-[#056B3C]"
-              >
-                Explore All Jobs
-              </Link>
-            </div>
-          ) : (
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {hotJobs.slice(0, 4).map((job: any) => {
-                const companyName =
-                  typeof job.companyId === 'object' && job.companyId?.name
-                    ? job.companyId.name
-                    : job.companyName || 'Verified Employer';
-                const salaryLabel =
-                  job.salaryMin && job.salaryMax
-                    ? `₹${Math.round(job.salaryMin / 100000)}–${Math.round(job.salaryMax / 100000)} LPA`
-                    : 'Competitive';
+          {(() => {
+            const customFeaturedJobs: Array<{
+              title: string;
+              company?: string;
+              location?: string;
+              badge?: string;
+              badges?: string[];
+            }> = Array.isArray(siteContent.featuredJobsItems) ? siteContent.featuredJobsItems : [];
 
-                const postedDate = job.publishedAt || job.createdAt
-                  ? new Date(job.publishedAt || job.createdAt).toLocaleDateString('en-GB', {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                  : 'Recent';
-                const cardTags = [
-                  job.jobType || 'Full-Time',
-                  job.workMode || 'On-site',
-                  ...(Array.isArray(job.skills) ? job.skills.slice(0, 2) : []),
-                  'Hot Job',
-                ];
-
-                return (
-                  <div
-                    key={job._id}
-                    className="flex flex-col justify-between rounded-3xl border border-[#E2E6E3] bg-white p-6 shadow-sm transition hover:border-[#079B55] hover:shadow-md"
+            if (hotJobs.length === 0 && customFeaturedJobs.length === 0) {
+              return (
+                <div className="mt-10 rounded-2xl border border-[#E2E6E3] bg-[#F7F8F6] p-10 text-center">
+                  <p className="text-sm font-medium text-[#151515]">No featured or hot jobs published right now.</p>
+                  <Link
+                    to="/jobs"
+                    className="mt-3 inline-block rounded-lg bg-[#079B55] px-4 py-2 text-xs font-semibold text-white hover:bg-[#056B3C]"
                   >
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="rounded-full border border-[#E2E6E3] bg-[#F7F8F6] px-3.5 py-1.5 text-xs font-medium text-[#151515]">
-                          {postedDate}
-                        </span>
+                    Explore All Jobs
+                  </Link>
+                </div>
+              );
+            }
+
+            return (
+              <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                {hotJobs.map((job: any) => {
+                  const companyName =
+                    typeof job.companyId === 'object' && job.companyId?.name
+                      ? job.companyId.name
+                      : job.companyName || 'Verified Employer';
+                  const salaryLabel =
+                    job.salaryMin && job.salaryMax
+                      ? `₹${Math.round(job.salaryMin / 100000)}–${Math.round(job.salaryMax / 100000)} LPA`
+                      : 'Competitive';
+
+                  const postedDate =
+                    job.publishedAt || job.createdAt
+                      ? new Date(job.publishedAt || job.createdAt).toLocaleDateString('en-GB', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : 'Recent';
+                  const cardTags = [
+                    job.jobType || 'Full-Time',
+                    job.workMode || 'On-site',
+                    ...(Array.isArray(job.skills) ? job.skills.slice(0, 2) : []),
+                    'Hot Job',
+                  ];
+
+                  return (
+                    <div
+                      key={job._id}
+                      className="flex flex-col justify-between rounded-3xl border border-[#E2E6E3] bg-white p-6 shadow-sm transition hover:border-[#079B55] hover:shadow-md"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="rounded-full border border-[#E2E6E3] bg-[#F7F8F6] px-3.5 py-1.5 text-xs font-medium text-[#151515]">
+                            {postedDate}
+                          </span>
+                          <Link
+                            to="/jobs?classification=hot"
+                            aria-label="Save job"
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E6E3] bg-white text-[#151515] transition hover:border-[#079B55] hover:text-[#079B55]"
+                          >
+                            <Bookmark className="h-4 w-4" />
+                          </Link>
+                        </div>
+
+                        <div className="mt-5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="block truncate text-xs font-medium text-[#5C6460]">
+                              {companyName}
+                            </span>
+                            <h3 className="mt-1 text-lg font-bold leading-snug text-[#151515]">
+                              {job.title}
+                            </h3>
+                          </div>
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E2E6E3] bg-[#E6F5ED] text-sm font-bold text-[#079B55]">
+                            {companyName.charAt(0).toUpperCase()}
+                          </span>
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {cardTags.map((tag, i) => (
+                            <span
+                              key={`${tag}-${i}`}
+                              className={`rounded-full border px-3 py-1 text-[11px] font-medium ${
+                                tag === 'Hot Job'
+                                  ? 'border-[#079B55]/30 bg-[#E6F5ED] text-[#056B3C]'
+                                  : 'border-[#E2E6E3] bg-white text-[#151515]'
+                              }`}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="mt-6 flex items-center justify-between border-t border-[#E2E6E3] pt-4">
+                        <div>
+                          <p className="text-sm font-bold text-[#151515]">{salaryLabel}</p>
+                          <p className="text-xs text-[#5C6460]">{job.location || 'India'}</p>
+                        </div>
                         <Link
                           to="/jobs?classification=hot"
-                          aria-label="Save job"
-                          className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E6E3] bg-white text-[#151515] transition hover:border-[#079B55] hover:text-[#079B55]"
+                          className="rounded-xl bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
                         >
-                          <Bookmark className="h-4 w-4" />
+                          Apply now
                         </Link>
                       </div>
-
-                      <div className="mt-5 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <span className="block truncate text-xs font-medium text-[#5C6460]">
-                            {companyName}
-                          </span>
-                          <h3 className="mt-1 text-lg font-bold leading-snug text-[#151515]">
-                            {job.title}
-                          </h3>
-                        </div>
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E2E6E3] bg-[#E6F5ED] text-sm font-bold text-[#079B55]">
-                          {companyName.charAt(0).toUpperCase()}
-                        </span>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {cardTags.map((tag, i) => (
-                          <span
-                            key={`${tag}-${i}`}
-                            className={`rounded-full border px-3 py-1 text-[11px] font-medium ${
-                              tag === 'Hot Job'
-                                ? 'border-[#079B55]/30 bg-[#E6F5ED] text-[#056B3C]'
-                                : 'border-[#E2E6E3] bg-white text-[#151515]'
-                            }`}
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
                     </div>
+                  );
+                })}
 
-                    <div className="mt-6 flex items-center justify-between border-t border-[#E2E6E3] pt-4">
+                {customFeaturedJobs.map((item, idx) => {
+                  const companyName = item.company?.trim() || 'Featured Employer';
+                  const badges =
+                    Array.isArray(item.badges) && item.badges.length > 0
+                      ? item.badges
+                      : item.badge
+                      ? item.badge
+                          .split(',')
+                          .map((b) => b.trim())
+                          .filter(Boolean)
+                      : ['Featured'];
+
+                  return (
+                    <div
+                      key={`custom-featured-${item.title}-${idx}`}
+                      className="flex flex-col justify-between rounded-3xl border border-[#E2E6E3] bg-white p-6 shadow-sm transition hover:border-[#079B55] hover:shadow-md"
+                    >
                       <div>
-                        <p className="text-sm font-bold text-[#151515]">{salaryLabel}</p>
-                        <p className="text-xs text-[#5C6460]">{job.location || 'India'}</p>
+                        <div className="flex items-center justify-between">
+                          <span className="rounded-full border border-[#079B55]/30 bg-[#E6F5ED] px-3.5 py-1.5 text-xs font-medium text-[#056B3C]">
+                            {badges[0]}
+                          </span>
+                          <Link
+                            to={`/jobs?q=${encodeURIComponent(item.title || '')}`}
+                            aria-label="Save job"
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E6E3] bg-white text-[#151515] transition hover:border-[#079B55] hover:text-[#079B55]"
+                          >
+                            <Bookmark className="h-4 w-4" />
+                          </Link>
+                        </div>
+
+                        <div className="mt-5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="block truncate text-xs font-medium text-[#5C6460]">
+                              {companyName}
+                            </span>
+                            <h3 className="mt-1 text-lg font-bold leading-snug text-[#151515]">
+                              {item.title}
+                            </h3>
+                          </div>
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E2E6E3] bg-[#E6F5ED] text-sm font-bold text-[#079B55]">
+                            {companyName.charAt(0).toUpperCase()}
+                          </span>
+                        </div>
+
+                        {badges.length > 0 && (
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            {badges.map((tag, i) => (
+                              <span
+                                key={`${tag}-${i}`}
+                                className="rounded-full border border-[#079B55]/30 bg-[#E6F5ED] px-3 py-1 text-[11px] font-medium text-[#056B3C]"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <Link
-                        to="/jobs?classification=hot"
-                        className="rounded-xl bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
-                      >
-                        Apply now
-                      </Link>
+
+                      <div className="mt-6 flex items-center justify-between border-t border-[#E2E6E3] pt-4">
+                        <div>
+                          <p className="text-sm font-bold text-[#151515]">Featured</p>
+                          <p className="text-xs text-[#5C6460]">{item.location || 'India'}</p>
+                        </div>
+                        <Link
+                          to={`/jobs?q=${encodeURIComponent(item.title || '')}`}
+                          className="rounded-xl bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
+                        >
+                          View Jobs
+                        </Link>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       </section>
 
@@ -559,10 +649,11 @@ export default function LandingPage() {
                 Opportunity
               </span>
               <h2 className="mt-4 font-serif text-4xl font-bold leading-tight text-[#151515]">
-                Find Your Next Opportunity
+                {siteContent.nextOpportunityTitle || 'Find Your Next Opportunity'}
               </h2>
               <p className="mt-4 text-sm leading-relaxed text-[#5C6460]">
-                Discover verified Direct Recruitment and Managed Recruitment openings tailored to your skills and preferred Indian cities.
+                {siteContent.nextOpportunitySubtitle ||
+                  'Discover verified Direct Recruitment and Managed Recruitment openings tailored to your skills and preferred Indian cities.'}
               </p>
               <Link
                 to="/jobs"
@@ -617,23 +708,30 @@ export default function LandingPage() {
         <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10 xl:px-12">
           <div className="text-center">
             <span className="inline-block rounded-full bg-[#FEF3C7] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#92400E]">
-              Simple Process
+              {siteContent.howItWorksBadge || 'Simple Process'}
             </span>
-            <h2 className="mt-3 font-serif text-3xl font-bold text-[#151515] sm:text-4xl">How It Works</h2>
+            <h2 className="mt-3 font-serif text-3xl font-bold text-[#151515] sm:text-4xl">
+              {siteContent.howItWorksTitle || 'How It Works'}
+            </h2>
           </div>
-          <div className="mt-12 grid gap-6 md:grid-cols-3">
-            {[
-              { step: '01', title: 'Create Your Profile', desc: 'Sign up free and upload your resume in minutes.' },
-              { step: '02', title: 'Discover Verified Jobs', desc: 'Filter by city, salary, and work mode across top employers.' },
-              { step: '03', title: 'Apply & Get Hired', desc: 'Track your application and interview status in real time.' },
-            ].map((item) => (
+          <div className="mt-12 grid gap-6 sm:grid-cols-2 md:grid-cols-3">
+            {(Array.isArray(siteContent.howItWorksSteps) && siteContent.howItWorksSteps.length > 0
+              ? siteContent.howItWorksSteps
+              : [
+                  { number: '01', title: 'Create Your Profile', description: 'Sign up free and upload your resume in minutes.' },
+                  { number: '02', title: 'Discover Verified Jobs', description: 'Filter by city, salary, and work mode across top employers.' },
+                  { number: '03', title: 'Apply & Get Hired', description: 'Track your application and interview status in real time.' },
+                ]
+            ).map((item: { number?: string; step?: string; title?: string; description?: string; desc?: string }, idx: number) => (
               <div
-                key={item.step}
+                key={`${item.number || item.step || idx}-${item.title || ''}`}
                 className="flex flex-col rounded-2xl border border-[#E2E6E3] bg-[#F7F8F6] p-7 transition hover:border-[#079B55]/40 hover:bg-white hover:shadow-sm"
               >
-                <span className="font-serif text-2xl font-bold text-[#079B55]">{item.step}</span>
+                <span className="font-serif text-2xl font-bold text-[#079B55]">
+                  {item.number || item.step || String(idx + 1).padStart(2, '0')}
+                </span>
                 <h3 className="mt-3 text-lg font-semibold text-[#151515]">{item.title}</h3>
-                <p className="mt-2 text-sm text-[#5C6460]">{item.desc}</p>
+                <p className="mt-2 text-sm text-[#5C6460]">{item.description || item.desc}</p>
               </div>
             ))}
           </div>
@@ -697,22 +795,25 @@ export default function LandingPage() {
         <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10 xl:px-12">
           <div className="text-center">
             <span className="inline-block rounded-full bg-[#FEF3C7] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#92400E]">
-              Platform Benefits
+              {siteContent.whyChooseBadge || 'Platform Benefits'}
             </span>
             <h2 className="mt-3 font-serif text-3xl font-bold text-[#151515] sm:text-4xl">
-              Why Choose ESSPROUT?
+              {siteContent.whyChooseTitle || 'Why Choose ESSPROUT?'}
             </h2>
           </div>
-          <div className="mt-12 grid gap-6 md:grid-cols-3">
-            {[
-              { title: '100% Free Applications', desc: 'Applying to verified jobs is always free for candidates.' },
-              { title: 'Verified Employers', desc: 'Every company and job posting is reviewed before going live.' },
-              { title: 'Direct & Managed Hiring', desc: 'Connect directly with HRs or get guided placement support.' },
-            ].map((item) => (
-              <div key={item.title} className="rounded-2xl border border-[#E2E6E3] bg-white p-7">
+          <div className="mt-12 grid gap-6 sm:grid-cols-2 md:grid-cols-3">
+            {(Array.isArray(siteContent.whyChooseItems) && siteContent.whyChooseItems.length > 0
+              ? siteContent.whyChooseItems
+              : [
+                  { title: '100% Free Applications', description: 'Applying to verified jobs is always free for candidates.' },
+                  { title: 'Verified Employers', description: 'Every company and job posting is reviewed before going live.' },
+                  { title: 'Direct & Managed Hiring', description: 'Connect directly with HRs or get guided placement support.' },
+                ]
+            ).map((item: { title?: string; description?: string; desc?: string }, idx: number) => (
+              <div key={`${item.title || idx}-${idx}`} className="rounded-2xl border border-[#E2E6E3] bg-white p-7">
                 <CheckCircle2 className="h-6 w-6 text-[#079B55]" />
                 <h3 className="mt-4 text-lg font-semibold text-[#151515]">{item.title}</h3>
-                <p className="mt-2 text-sm text-[#5C6460]">{item.desc}</p>
+                <p className="mt-2 text-sm text-[#5C6460]">{item.description || item.desc}</p>
               </div>
             ))}
           </div>

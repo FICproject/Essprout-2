@@ -57,7 +57,7 @@ const STEPS = [
 export function EmployerFullRegistrationForm({
   onRegistered,
 }: {
-  onRegistered: (email: string, message: string) => void;
+  onRegistered: (email: string, message: string, devOtp?: string) => void;
 }) {
   const [step, setStep] = useState(1);
 
@@ -291,8 +291,7 @@ export function EmployerFullRegistrationForm({
       });
       if (data?.success) {
         setStage('done');
-        const hint = data?.data?.devOtp ? ` (Dev OTP: ${data.data.devOtp})` : '';
-        onRegistered(email, (data.message || 'Account created. Verify OTP.') + hint);
+        onRegistered(email, data.message || 'Account created. Verify OTP.', data?.data?.devOtp);
       } else {
         setError(data?.message || 'Registration failed.');
       }

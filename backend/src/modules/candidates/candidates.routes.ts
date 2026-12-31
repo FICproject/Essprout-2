@@ -16,6 +16,8 @@ import { DuplicateFlagModel } from '../../database/models/DuplicateFlag.js';
 import { PlacementOffer } from '../../database/models/ManagedRecruitment.js';
 import { UserModel } from '../../database/models/User.js';
 import { JobModel } from '../../database/models/Job.js';
+import { Subscription } from '../../database/models/Subscription.js';
+import { Payment } from '../../database/models/Payment.js';
 import {
   authenticate,
   authorizeRoles,
@@ -23,7 +25,7 @@ import {
 } from '../../middleware/auth.middleware.js';
 import type { RequestWithId } from '../../middleware/requestId.middleware.js';
 import { recordAuditLog } from '../../services/audit.service.js';
-import { createSignedObjectUrl } from '../../services/storage.service.js';
+import { createSignedObjectUrl, deleteLocalStoredObject } from '../../services/storage.service.js';
 
 export const candidatesRouter = Router();
 
@@ -95,11 +97,68 @@ candidatesRouter.get(
           preferredLocations: [],
         });
       }
+      const [activeSub, paidPremiumPayment] = await Promise.all([
+        Subscription.findOne({
+          userId: req.user!.id,
+          status: 'active',
+          $or: [{ endsAt: { $gte: new Date() } }, { endsAt: { $exists: false } }],
+        })
+          .sort({ endsAt: -1, createdAt: -1 })
+          .lean(),
+        Payment.findOne({
+          userId: req.user!.id,
+          purpose: 'candidate_premium',
+          status: 'paid',
+        })
+          .sort({ paidAt: -1, createdAt: -1 })
+          .lean(),
+      ]);
+
+      let activeSubscription: Record<string, unknown> | null = null;
+      if (activeSub) {
+        activeSubscription = {
+          _id: activeSub._id,
+          planCode: activeSub.planCode,
+          planName: activeSub.planSnapshot?.name || 'Candidate Premium',
+          status: activeSub.status,
+          paymentStatus: activeSub.paymentStatus,
+          amountINR: activeSub.planSnapshot?.totalPriceINR ?? paidPremiumPayment?.amountINR ?? 299,
+          billingCycle: activeSub.billingCycle || 'monthly',
+          startsAt: activeSub.startsAt,
+          endsAt: activeSub.endsAt,
+          invoiceNumber: activeSub.invoiceNumber || paidPremiumPayment?.invoiceNumber,
+          razorpayPaymentId: activeSub.razorpayPaymentId || paidPremiumPayment?.razorpayPaymentId,
+        };
+      } else if (paidPremiumPayment) {
+        const startsAt = paidPremiumPayment.paidAt || paidPremiumPayment.createdAt || new Date();
+        const durationDays = paidPremiumPayment.validityDays || 30;
+        const endsAt = new Date(new Date(startsAt).getTime() + durationDays * 24 * 60 * 60 * 1000);
+        if (endsAt.getTime() >= Date.now()) {
+          activeSubscription = {
+            planCode: paidPremiumPayment.planCode || 'CANDIDATE_PREMIUM',
+            planName: paidPremiumPayment.planName || 'Candidate Premium',
+            status: 'active',
+            paymentStatus: 'paid',
+            amountINR: paidPremiumPayment.amountINR,
+            billingCycle: paidPremiumPayment.billingCycle || 'monthly',
+            startsAt,
+            endsAt,
+            invoiceNumber: paidPremiumPayment.invoiceNumber,
+            razorpayPaymentId: paidPremiumPayment.razorpayPaymentId,
+          };
+        }
+      }
+
+      if (activeSubscription && !profile.isPremium) {
+        profile.isPremium = true;
+        await profile.save();
+      }
+
       const completeness = calculateProfileCompleteness(profile);
       res.json({
         success: true,
         message: 'Candidate profile fetched',
-        data: { ...profile.toObject(), completeness },
+        data: { ...profile.toObject(), completeness, activeSubscription },
       });
     } catch (err) {
       next(err);
@@ -121,7 +180,11 @@ candidatesRouter.get(
         return;
       }
       const signed = createSignedObjectUrl(resume.s3Key, 'GET', 300);
-      res.json({ success: true, message: 'Signed resume URL generated', data: signed });
+      res.json({
+        success: true,
+        message: 'Signed resume URL generated',
+        data: { ...signed, fileName: resume.fileName, mimeType: resume.mimeType },
+      });
     } catch (err) {
       next(err);
     }
@@ -218,6 +281,7 @@ const addResumeSchema = z.object({
   fileName: z.string().min(1),
   mimeType: z.string().default('application/pdf'),
   sizeBytes: z.number().int().positive().max(5 * 1024 * 1024).default(1024),
+  replacePrevious: z.boolean().optional(),
 });
 
 candidatesRouter.post(
@@ -231,7 +295,13 @@ candidatesRouter.post(
         (await CandidateProfile.findOne({ userId: req.user!.id })) ??
         (await CandidateProfile.create({ userId: req.user!.id, skills: [], preferredLocations: [] }));
 
-      const nextVersion = (profile.resumes?.length ?? 0) + 1;
+      if (parsed.replacePrevious && profile.resumes?.length) {
+        await Promise.all(profile.resumes.map((r) => deleteLocalStoredObject(r.s3Key)));
+        profile.resumes = [];
+      }
+
+      const maxVersion = profile.resumes?.reduce((max, r) => Math.max(max, r.version), 0) ?? 0;
+      const nextVersion = maxVersion + 1;
       for (const r of profile.resumes) {
         r.isPrimary = false;
       }
@@ -253,13 +323,93 @@ candidatesRouter.post(
         targetType: 'CandidateProfile',
         targetId: profile.id,
         requestId: req.requestId,
-        afterSummary: { version: nextVersion, fileName: parsed.fileName },
+        afterSummary: {
+          version: nextVersion,
+          fileName: parsed.fileName,
+          replacedPrevious: Boolean(parsed.replacePrevious),
+        },
       });
 
       const completeness = calculateProfileCompleteness(profile);
       res.status(201).json({
         success: true,
         message: `Resume v${nextVersion} saved`,
+        data: { ...profile.toObject(), completeness },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+candidatesRouter.delete(
+  '/me/resumes/:version',
+  authenticate,
+  authorizeRoles('candidate'),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const profile = await CandidateProfile.findOne({ userId: req.user!.id });
+      if (!profile) {
+        res.status(404).json({ success: false, message: 'Candidate profile not found' });
+        return;
+      }
+
+      const clearAll = req.params.version === 'all' || req.query.scope === 'all';
+      let removed: Array<{ version: number; s3Key: string; fileName: string }> = [];
+
+      if (clearAll) {
+        removed = (profile.resumes || []).map((r) => ({
+          version: r.version,
+          s3Key: r.s3Key,
+          fileName: r.fileName,
+        }));
+        profile.resumes = [];
+        profile.resumeS3Key = undefined;
+      } else {
+        const versionNum = Number(req.params.version);
+        if (!Number.isFinite(versionNum)) {
+          res.status(400).json({ success: false, message: 'Invalid resume version' });
+          return;
+        }
+        const target = (profile.resumes || []).find((r) => r.version === versionNum);
+        if (!target) {
+          res.status(404).json({ success: false, message: 'Resume version not found' });
+          return;
+        }
+        removed = [{ version: target.version, s3Key: target.s3Key, fileName: target.fileName }];
+        profile.resumes = (profile.resumes || []).filter((r) => r.version !== versionNum);
+
+        if (profile.resumes.length > 0) {
+          const latestIdx = profile.resumes.length - 1;
+          profile.resumes.forEach((r, idx) => {
+            r.isPrimary = idx === latestIdx;
+          });
+          profile.resumeS3Key = profile.resumes[latestIdx].s3Key;
+        } else {
+          profile.resumeS3Key = undefined;
+        }
+      }
+
+      await profile.save();
+      await Promise.all(removed.map((r) => deleteLocalStoredObject(r.s3Key)));
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: 'CANDIDATE_RESUME_DELETED',
+        targetType: 'CandidateProfile',
+        targetId: profile.id,
+        requestId: req.requestId,
+        afterSummary: {
+          removedCount: removed.length,
+          removedVersions: removed.map((r) => r.version),
+          remainingCount: profile.resumes.length,
+        },
+      });
+
+      const completeness = calculateProfileCompleteness(profile);
+      res.json({
+        success: true,
+        message: 'Resume deleted',
         data: { ...profile.toObject(), completeness },
       });
     } catch (err) {

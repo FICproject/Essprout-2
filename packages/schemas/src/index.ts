@@ -213,6 +213,7 @@ export const candidateProfileUpdateSchema = z.object({
         endDate: z.string().optional(),
         isCurrent: z.boolean().default(false),
         description: z.string().optional(),
+        fileName: z.string().optional(),
       })
     )
     .optional(),
@@ -222,6 +223,7 @@ export const candidateProfileUpdateSchema = z.object({
         name: z.string().min(1),
         issuer: z.string().optional(),
         year: z.number().int().optional(),
+        fileName: z.string().optional(),
       })
     )
     .optional(),

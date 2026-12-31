@@ -15,7 +15,13 @@ export interface ISiteContent extends Document {
   topCompanies?: Array<{ name: string; logo: string }>;
   featuredJobsTitle?: string;
   featuredJobsBadge?: string;
-  featuredJobsItems?: Array<{ title: string; company: string; location: string; badge?: string }>;
+  featuredJobsItems?: Array<{
+    title: string;
+    company: string;
+    location: string;
+    badge?: string;
+    badges?: string[];
+  }>;
   nextOpportunityTitle?: string;
   nextOpportunitySubtitle?: string;
   plansTitle?: string;
@@ -69,6 +75,7 @@ const SiteContentSchema = new Schema<ISiteContent>(
         company: { type: String },
         location: { type: String },
         badge: { type: String },
+        badges: [{ type: String }],
       },
     ],
     nextOpportunityTitle: { type: String },

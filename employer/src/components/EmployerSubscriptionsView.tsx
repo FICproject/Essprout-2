@@ -155,7 +155,7 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
       </div>
 
       {statusMsg && (
-        <div className="rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] px-4 py-3 text-sm text-[#1F3048]">
+        <div className="w-fit max-w-full break-words rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] px-4 py-2.5 text-xs font-medium text-[#1F3048] sm:max-w-lg sm:text-sm">
           {statusMsg}
         </div>
       )}

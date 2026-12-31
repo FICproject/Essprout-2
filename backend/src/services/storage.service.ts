@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { env } from '../config/env.js';
 
 export interface SignedUrlResult {
@@ -131,3 +133,46 @@ export function verifyLocalSignedToken(
   }
   return crypto.timingSafeEqual(expectedBuf, sigBuf);
 }
+
+const LOCAL_STORAGE_ROOT = path.resolve(process.cwd(), '.local-storage');
+
+export function resolveLocalStoragePath(key: string): string | null {
+  const cleaned = key.replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('\0')) {
+    return null;
+  }
+  const resolved = path.resolve(LOCAL_STORAGE_ROOT, cleaned);
+  if (!resolved.startsWith(LOCAL_STORAGE_ROOT + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+export async function writeLocalStoredObject(key: string, data: Buffer): Promise<string | null> {
+  const filePath = resolveLocalStoragePath(key);
+  if (!filePath) return null;
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(filePath, data);
+  return filePath;
+}
+
+export async function readLocalStoredObject(key: string): Promise<Buffer | null> {
+  const filePath = resolveLocalStoragePath(key);
+  if (!filePath) return null;
+  try {
+    return await fs.promises.readFile(filePath);
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteLocalStoredObject(key: string): Promise<void> {
+  const filePath = resolveLocalStoragePath(key);
+  if (!filePath) return;
+  try {
+    await fs.promises.unlink(filePath);
+  } catch {
+    // ignore if file already removed or missing
+  }
+}
+

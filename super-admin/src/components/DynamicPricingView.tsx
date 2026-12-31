@@ -237,10 +237,10 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
   };
 
   return (
-    <div className="space-y-6 rounded-2xl border border-[#E2E6E3] bg-white p-5">
+    <div className="space-y-5 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:space-y-6 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#151515]">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-serif text-xl font-bold text-[#151515] sm:text-2xl">
             Dynamic Pricing &amp; Subscription Management
           </h2>
           <p className="mt-1 text-xs text-[#5C6460]">
@@ -250,7 +250,7 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
         <button
           type="button"
           onClick={openCreate}
-          className="rounded-xl bg-[#1E354D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152638]"
+          className="w-full shrink-0 rounded-xl bg-[#1E354D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152638] sm:w-auto"
         >
           + Add New Plan
         </button>
@@ -259,58 +259,60 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
       {feedback && <div className="rounded-xl border border-[#1E354D]/30 bg-[#FFF4DC] p-3 text-xs text-[#152638]">{feedback}</div>}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5">
-          <p className="text-[11px] text-[#5C6460]">Total / Active / Inactive Plans</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+          <p className="text-[11px] leading-snug text-[#5C6460]">Total / Active / Inactive</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
             {overview?.totalPlans ?? 0} / <span className="text-[#152638]">{overview?.activePlans ?? 0}</span> / {overview?.inactivePlans ?? 0}
           </p>
         </div>
-        <div className="rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5">
-          <p className="text-[11px] text-[#5C6460]">Total Plans Purchased</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">{overview?.totalPurchases ?? 0}</p>
+        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+          <p className="text-[11px] leading-snug text-[#5C6460]">Total Plans Purchased</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{overview?.totalPurchases ?? 0}</p>
         </div>
-        <div className="rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5">
-          <p className="text-[11px] text-[#5C6460]">Active / Expired Subscriptions</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums">
+        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+          <p className="text-[11px] leading-snug text-[#5C6460]">Active / Expired Subs</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
             <span className="text-[#152638]">{overview?.activeSubscriptions ?? 0}</span> / {overview?.expiredSubscriptions ?? 0}
           </p>
         </div>
-        <div className="rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5">
-          <p className="text-[11px] text-[#5C6460]">Total Subscription Revenue</p>
-          <p className="mt-1 font-sans text-xl font-semibold tabular-nums text-[#152638]">
+        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+          <p className="text-[11px] leading-snug text-[#5C6460]">Subscription Revenue</p>
+          <p className="mt-1 font-sans text-lg font-semibold tabular-nums text-[#152638] sm:text-xl">
             {formatINR(overview?.totalRevenueINR ?? 0)}
           </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E6E3] pb-3">
-        {(['all', 'job_posting', 'candidate_access', 'hot_vacancy', 'combo', 'candidate'] as CategoryKey[]).map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setCategoryTab(key)}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              categoryTab === key
-                ? 'bg-[#1E354D] text-white'
-                : 'border border-[#E2E6E3] bg-white text-[#5C6460] hover:text-[#151515]'
-            }`}
-          >
-            {CATEGORY_LABELS[key]}
-          </button>
-        ))}
-        <div className="ml-auto flex gap-2">
+      <div className="flex flex-col gap-3 border-b border-[#E2E6E3] pb-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {(['all', 'job_posting', 'candidate_access', 'hot_vacancy', 'combo', 'candidate'] as CategoryKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setCategoryTab(key)}
+              className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition sm:px-3.5 sm:text-xs ${
+                categoryTab === key
+                  ? 'bg-[#1E354D] text-white'
+                  : 'border border-[#E2E6E3] bg-white text-[#5C6460] hover:text-[#151515]'
+              }`}
+            >
+              {CATEGORY_LABELS[key]}
+            </button>
+          ))}
+        </div>
+        <div className="flex w-full items-center gap-2 lg:w-auto lg:shrink-0">
           <input
             placeholder="Search plans..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && loadAll()}
-            className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs"
+            className="min-w-0 flex-1 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#1E354D] focus:outline-none lg:w-48 lg:flex-none lg:py-1.5"
           />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-[#E2E6E3] px-2.5 py-1.5 text-xs"
+            className="shrink-0 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-2 text-xs focus:border-[#1E354D] focus:outline-none lg:py-1.5"
           >
             <option value="all">All Status</option>
             <option value="published">Published</option>
@@ -322,42 +324,42 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
       </div>
 
       {section !== 'subscriptions' && (
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[820px] text-left text-xs">
+      <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <table className="w-full min-w-[860px] text-left text-xs">
           <thead className="border-b border-[#E2E6E3] text-[#5C6460]">
             <tr>
-              <th className="py-2 pr-3">Plan Name</th>
-              <th className="py-2 pr-3">Category</th>
-              <th className="py-2 pr-3">Base Price</th>
-              <th className="py-2 pr-3">GST</th>
-              <th className="py-2 pr-3">Total Price</th>
-              <th className="py-2 pr-3">Validity</th>
-              <th className="py-2 pr-3">Credits (J / C / H)</th>
-              <th className="py-2 pr-3">Purchases</th>
-              <th className="py-2 pr-3">Status</th>
-              <th className="py-2">Actions</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 font-semibold">Plan Name</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 font-semibold">Category</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Base Price</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">GST</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Total Price</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Validity</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Credits (J / C / H)</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Purchases</th>
+              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Status</th>
+              <th className="whitespace-nowrap py-2.5 font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody>
             {plans.map((p) => (
-              <tr key={p._id} className="border-b border-[#E2E6E3]/70">
-                <td className="py-2.5 pr-3 font-semibold text-[#151515]">{p.name}</td>
-                <td className="py-2.5 pr-3 text-[#5C6460]">{CATEGORY_LABELS[p.category] || p.category}</td>
-                <td className="py-2.5 pr-3">{formatINR(p.basePriceINR ?? p.priceMonthlyINR ?? 0)}</td>
-                <td className="py-2.5 pr-3">
+              <tr key={p._id} className="border-b border-[#E2E6E3]/70 align-middle">
+                <td className="whitespace-nowrap py-3 pr-3 font-semibold text-[#151515]">{p.name}</td>
+                <td className="whitespace-nowrap py-3 pr-3 text-[#5C6460]">{CATEGORY_LABELS[p.category] || p.category}</td>
+                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{formatINR(p.basePriceINR ?? p.priceMonthlyINR ?? 0)}</td>
+                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">
                   {p.gstApplicable
                     ? `${p.gstPercent ?? 0}% (${formatINR(p.gstAmountINR ?? 0)})`
                     : '—'}
                 </td>
-                <td className="py-2.5 pr-3 font-semibold text-[#152638]">
+                <td className="whitespace-nowrap py-3 pr-3 text-right font-semibold tabular-nums text-[#152638]">
                   {formatINR(p.totalPriceINR ?? p.priceMonthlyINR ?? 0)}
                 </td>
-                <td className="py-2.5 pr-3">{p.validityDays ?? 30}d</td>
-                <td className="py-2.5 pr-3">
+                <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">{p.validityDays ?? 30}d</td>
+                <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">
                   {p.credits?.jobCredits ?? 0} / {p.credits?.candidateViews ?? 0} / {p.credits?.hotJobCredits ?? 0}
                 </td>
-                <td className="py-2.5 pr-3">{p.purchaseCount ?? 0}</td>
-                <td className="py-2.5 pr-3">
+                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{p.purchaseCount ?? 0}</td>
+                <td className="whitespace-nowrap py-3 pr-3 text-center">
                   <span
                     className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
                       (p.status || (p.isActive ? 'published' : 'inactive')) === 'published'
@@ -368,7 +370,7 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
                     {p.status || (p.isActive ? 'published' : 'inactive')}
                   </span>
                 </td>
-                <td className="py-2.5">
+                <td className="whitespace-nowrap py-3">
                   <div className="flex gap-1.5">
                     <button onClick={() => openEdit(p)} className="rounded border border-[#1E354D] px-2 py-0.5 text-[#1E354D]">
                       Edit

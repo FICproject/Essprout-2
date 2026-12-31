@@ -43,15 +43,25 @@ function normalize(value?: string | null): string {
   return (value || '').trim().toLowerCase();
 }
 
+function compactAlnum(value?: string | null): string {
+  return normalize(value).replace(/[^a-z0-9]/g, '');
+}
+
 function tokenOverlapScore(required: string, candidateText: string): number {
   const reqNorm = normalize(required);
   const candNorm = normalize(candidateText);
   if (!reqNorm || !candNorm) return 0;
   if (candNorm.includes(reqNorm) || reqNorm.includes(candNorm)) return 1;
 
+  const reqCompact = compactAlnum(required);
+  const candCompact = compactAlnum(candidateText);
+  if (reqCompact && candCompact && (candCompact.includes(reqCompact) || reqCompact.includes(candCompact))) {
+    return 1;
+  }
+
   const reqTokens = reqNorm.split(/[\s,;/|-]+/).filter((t) => t.length > 1);
   if (reqTokens.length === 0) return 0;
-  const matched = reqTokens.filter((t) => candNorm.includes(t));
+  const matched = reqTokens.filter((t) => candNorm.includes(t) || candCompact.includes(compactAlnum(t)));
   return matched.length / reqTokens.length;
 }
 
@@ -74,14 +84,14 @@ export async function runLeadMatchingEngine(
   const config = await getOrCreateMatchingConfig();
   const { weights, enabledCriteria, matchedThreshold, almostMatchedThreshold, maxResultsPerRequest } = config;
 
-  // Query all active, approved leads from the existing Admin-uploaded lead database
-  // (manual, excel, pdf, ocr, word, csv, image, resume).
+  // Query all active, non-deleted, non-rejected leads from the Admin-uploaded lead database
   const allLeads = await CandidateLeadModel.find({
     isActive: true,
-    approvalStatus: 'approved',
+    isDeleted: { $ne: true },
+    approvalStatus: { $ne: 'rejected' },
   })
     .select(
-      'fullName qualification specialization skills experienceYears designation preferredRole preferredIndustry employmentType category location preferredLocation extractedText'
+      'fullName qualification specialization skills softSkills experienceYears designation preferredRole preferredIndustry employmentType category location preferredLocation extractedText notes'
     )
     .lean();
 
@@ -90,42 +100,54 @@ export async function runLeadMatchingEngine(
   const almostMatchedLeads: ILeadMatchEntry[] = [];
 
   const reqSkills = (requirements.skills || []).map((s) => s.trim()).filter(Boolean);
+  const reqSoftSkills = (requirements.softSkills || []).map((s) => s.trim()).filter(Boolean);
+  const reqExpLevel = requirements.experienceLevel || 'any';
   const reqRole = normalize(requirements.jobRole);
   const reqIndustry = normalize(requirements.industry);
   const reqLocation = normalize(requirements.location);
   const reqEducation = normalize(requirements.education);
   const hasMinExp = requirements.minExperience !== undefined && requirements.minExperience !== null;
   const hasMaxExp = requirements.maxExperience !== undefined && requirements.maxExperience !== null;
-  const hasExpFilter = hasMinExp || hasMaxExp;
+  const hasExpFilter = hasMinExp || hasMaxExp || reqExpLevel !== 'any';
 
   for (const lead of allLeads) {
     const leadIdStr = String(lead._id);
     if (seenLeadIds.has(leadIdStr)) continue;
     seenLeadIds.add(leadIdStr);
 
+    const exp = Number(lead.experienceYears ?? 0);
+    // Strict separation when employer explicitly chooses Fresher or Experienced
+    if (reqExpLevel === 'fresher' && exp >= 1) continue;
+    if (reqExpLevel === 'experienced' && exp < 1) continue;
+
     let totalWeight = 0;
     let earnedWeight = 0;
+    let skillRatio = 0;
     const matchedCriteria: string[] = [];
     const missingCriteria: string[] = [];
 
-    // 1. Skills
+    // 1. Technical Skills
     if (enabledCriteria.skills && reqSkills.length > 0 && weights.skills > 0) {
       totalWeight += weights.skills;
-      const candSkillsText = [
+      const candSkillsRaw = [
         ...(lead.skills || []),
         lead.designation || '',
         lead.preferredRole || '',
         lead.extractedText || '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      const matchedSkillNames = reqSkills.filter((s) => candSkillsText.includes(normalize(s)));
-      const ratio = matchedSkillNames.length / reqSkills.length;
-      earnedWeight += weights.skills * ratio;
-      if (ratio === 1) {
+      ].join(' ');
+      const candSkillsNorm = candSkillsRaw.toLowerCase();
+      const candSkillsCompact = compactAlnum(candSkillsRaw);
+      const matchedSkillNames = reqSkills.filter((s) => {
+        const sNorm = normalize(s);
+        const sCompact = compactAlnum(s);
+        return candSkillsNorm.includes(sNorm) || (Boolean(sCompact) && candSkillsCompact.includes(sCompact));
+      });
+      skillRatio = matchedSkillNames.length / reqSkills.length;
+      earnedWeight += weights.skills * skillRatio;
+      if (skillRatio === 1) {
         matchedCriteria.push(`All required skills match (${matchedSkillNames.join(', ')})`);
-      } else if (ratio > 0) {
-        const missing = reqSkills.filter((s) => !candSkillsText.includes(normalize(s)));
+      } else if (skillRatio > 0) {
+        const missing = reqSkills.filter((s) => !matchedSkillNames.includes(s));
         matchedCriteria.push(`Partial skills match (${matchedSkillNames.join(', ')})`);
         missingCriteria.push(`Missing skills: ${missing.join(', ')}`);
       } else {
@@ -133,16 +155,46 @@ export async function runLeadMatchingEngine(
       }
     }
 
+    // 1b. Soft Skills (bonus/additive weight)
+    if (reqSoftSkills.length > 0) {
+      const softWeight = 15;
+      totalWeight += softWeight;
+      const candSoftRaw = [
+        ...(lead.softSkills || []),
+        ...(lead.skills || []),
+        lead.notes || '',
+        lead.extractedText || '',
+      ].join(' ');
+      const candSoftNorm = candSoftRaw.toLowerCase();
+      const matchedSoft = reqSoftSkills.filter((s) => candSoftNorm.includes(normalize(s)));
+      const softRatio = matchedSoft.length / reqSoftSkills.length;
+      earnedWeight += softWeight * softRatio;
+      if (softRatio === 1) {
+        matchedCriteria.push(`Soft skills match (${matchedSoft.join(', ')})`);
+      } else if (softRatio > 0) {
+        matchedCriteria.push(`Partial soft skills (${matchedSoft.join(', ')})`);
+      } else {
+        missingCriteria.push(`Soft skills not listed: ${reqSoftSkills.join(', ')}`);
+      }
+    }
+
     // 2. Experience
     if (enabledCriteria.experience && hasExpFilter && weights.experience > 0) {
       totalWeight += weights.experience;
-      const exp = Number(lead.experienceYears ?? 0);
-      const minE = hasMinExp ? Number(requirements.minExperience) : 0;
-      const maxE = hasMaxExp ? Number(requirements.maxExperience) : Infinity;
+      const minE = hasMinExp ? Number(requirements.minExperience) : reqExpLevel === 'experienced' ? 1 : 0;
+      const maxE = hasMaxExp
+        ? Number(requirements.maxExperience)
+        : reqExpLevel === 'fresher'
+          ? 0.99
+          : Infinity;
 
       if (exp >= minE && exp <= maxE) {
         earnedWeight += weights.experience;
-        matchedCriteria.push(`Experience ${exp} yrs fits requested range`);
+        matchedCriteria.push(
+          reqExpLevel === 'fresher'
+            ? 'Fresher profile (0 yrs experience)'
+            : `Experience ${exp} yrs fits requested range`
+        );
       } else if (exp < minE && minE - exp <= 1.5) {
         earnedWeight += weights.experience * 0.6;
         missingCriteria.push(`Slightly less experience (${exp} yrs vs ${minE}+ yrs)`);
@@ -166,12 +218,12 @@ export async function runLeadMatchingEngine(
       );
       earnedWeight += weights.designation * roleScore;
       if (roleScore >= 0.8) {
-        matchedCriteria.push(`Role matches (${lead.designation || lead.preferredRole})`);
+        matchedCriteria.push(`Role matches (${lead.preferredRole || lead.designation || lead.category})`);
       } else if (roleScore > 0) {
-        matchedCriteria.push(`Similar role (${lead.designation || lead.preferredRole})`);
+        matchedCriteria.push(`Similar role (${lead.preferredRole || lead.designation || lead.category})`);
         missingCriteria.push(`Exact designation differs from "${requirements.jobRole}"`);
       } else {
-        missingCriteria.push(`Role differs (${lead.designation || 'Not specified'} vs "${requirements.jobRole}")`);
+        missingCriteria.push(`Role differs (${lead.preferredRole || lead.designation || 'Not specified'} vs "${requirements.jobRole}")`);
       }
     }
 
@@ -227,7 +279,12 @@ export async function runLeadMatchingEngine(
     }
 
     if (totalWeight === 0) continue;
-    const score = Math.round((earnedWeight / totalWeight) * 100);
+    let score = Math.round((earnedWeight / totalWeight) * 100);
+
+    // Ensure candidates who match requested required skills are surfaced at least as Almost-Matched
+    if (reqSkills.length > 0 && skillRatio > 0 && score < almostMatchedThreshold) {
+      score = Math.max(score, skillRatio === 1 ? Math.max(almostMatchedThreshold, 65) : almostMatchedThreshold);
+    }
 
     if (score < almostMatchedThreshold) continue;
 

@@ -1386,14 +1386,23 @@ const leadSchema = z.object({
   email: z.string().email(),
   phone: z.string().min(6),
   qualification: z.string().default('Graduate'),
+  preferredRole: z.string().trim().optional(),
+  designation: z.string().trim().optional(),
   skills: z.array(z.string()).default([]),
+  softSkills: z.array(z.string()).default([]),
   experienceYears: z.number().min(0).default(0),
   category: z.string().default('General'),
   location: z.string().default('India'),
   resumeName: z.string().optional(),
-  source: z.enum(['excel', 'pdf', 'resume', 'manual']).default('manual'),
+  source: z
+    .enum(['excel', 'pdf', 'ocr', 'word', 'csv', 'image', 'resume', 'manual'])
+    .default('manual'),
   isActive: z.boolean().default(true),
 });
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 adminRouter.get('/leads', async (req, res, next) => {
   try {
@@ -1402,8 +1411,31 @@ adminRouter.get('/leads', async (req, res, next) => {
       ? { isDeleted: true }
       : { isDeleted: { $ne: true } };
     if (req.query.q) {
-      const rx = { $regex: String(req.query.q), $options: 'i' };
-      filter.$or = [{ fullName: rx }, { email: rx }, { skills: rx }, { location: rx }, { category: rx }];
+      const terms = String(req.query.q)
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (terms.length > 0) {
+        const andClauses = terms.map((term) => {
+          const rx = { $regex: escapeRegexLiteral(term), $options: 'i' };
+          return {
+            $or: [
+              { fullName: rx },
+              { email: rx },
+              { phone: rx },
+              { qualification: rx },
+              { preferredRole: rx },
+              { designation: rx },
+              { skills: rx },
+              { softSkills: rx },
+              { location: rx },
+              { category: rx },
+              { source: rx },
+            ],
+          };
+        });
+        filter.$and = andClauses;
+      }
     }
     if (!showDeleted && req.query.isActive !== undefined && req.query.isActive !== '') {
       filter.isActive = String(req.query.isActive) === 'true';

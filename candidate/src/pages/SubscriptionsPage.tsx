@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Calendar, Clock, X } from 'lucide-react';
-import { formatDateTimeIST, formatINR } from '@essprout/utils';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Calendar, Clock, X, ShieldCheck } from 'lucide-react';
+import { formatDate, formatDateTimeIST, formatINR } from '@essprout/utils';
 import { candidateApi, getStoredUser } from '../lib/api';
 import SiteHeader from '../components/SiteHeader';
 import { openRazorpayCheckout } from '../lib/razorpay';
@@ -28,6 +29,18 @@ interface ServiceOrderItem {
   updatedAt?: string;
 }
 
+interface ActiveSubscriptionInfo {
+  planCode?: string;
+  planName?: string;
+  status?: string;
+  amountINR?: number;
+  billingCycle?: string;
+  startsAt?: string;
+  endsAt?: string;
+  invoiceNumber?: string;
+  razorpayPaymentId?: string;
+}
+
 interface StatusBanner {
   text: string;
   tone: 'success' | 'error';
@@ -46,6 +59,8 @@ function formatFallbackTitle(val: string) {
 export default function SubscriptionsPage() {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [orders, setOrders] = useState<ServiceOrderItem[]>([]);
+  const [isPremiumActive, setIsPremiumActive] = useState(false);
+  const [activeSub, setActiveSub] = useState<ActiveSubscriptionInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
@@ -58,14 +73,70 @@ export default function SubscriptionsPage() {
     return () => window.clearTimeout(t);
   }, [statusBanner]);
 
+  async function refreshAccountBilling() {
+    if (!user) return;
+    const [meRes, profileRes] = await Promise.all([
+      candidateApi.get('/payments/me').catch(() => null),
+      candidateApi.get('/candidates/me').catch(() => null),
+    ]);
+    const meData = meRes?.data?.data;
+    setOrders(meData?.serviceOrders ?? []);
+    const pData = profileRes?.data?.data;
+    const serverSub: ActiveSubscriptionInfo | null = pData?.activeSubscription || null;
+    const listSubs: Array<ActiveSubscriptionInfo & { startsAt?: string; endsAt?: string; planSnapshot?: { name?: string; totalPriceINR?: number } }> =
+      meData?.subscriptions ?? [];
+    const activeFromList = listSubs.find((s) => s.status === 'active');
+    const resolvedSub =
+      serverSub ||
+      (activeFromList
+        ? {
+            planCode: activeFromList.planCode,
+            planName: activeFromList.planSnapshot?.name || 'Candidate Premium',
+            status: activeFromList.status,
+            amountINR: activeFromList.planSnapshot?.totalPriceINR ?? 299,
+            billingCycle: activeFromList.billingCycle || 'monthly',
+            startsAt: activeFromList.startsAt,
+            endsAt: activeFromList.endsAt,
+            invoiceNumber: activeFromList.invoiceNumber,
+            razorpayPaymentId: activeFromList.razorpayPaymentId,
+          }
+        : null);
+    setActiveSub(resolvedSub);
+    setIsPremiumActive(Boolean(pData?.isPremium || resolvedSub));
+  }
+
   useEffect(() => {
     Promise.all([
       candidateApi.get('/payments/career-services/catalog'),
       user ? candidateApi.get('/payments/me').catch(() => null) : Promise.resolve(null),
+      user ? candidateApi.get('/candidates/me').catch(() => null) : Promise.resolve(null),
     ])
-      .then(([catRes, meRes]) => {
+      .then(([catRes, meRes, profileRes]) => {
         setCatalog(catRes.data?.data ?? []);
-        setOrders(meRes?.data?.data?.serviceOrders ?? []);
+        const meData = meRes?.data?.data;
+        setOrders(meData?.serviceOrders ?? []);
+        const pData = profileRes?.data?.data;
+        const serverSub: ActiveSubscriptionInfo | null = pData?.activeSubscription || null;
+        const listSubs: Array<ActiveSubscriptionInfo & { startsAt?: string; endsAt?: string; planSnapshot?: { name?: string; totalPriceINR?: number } }> =
+          meData?.subscriptions ?? [];
+        const activeFromList = listSubs.find((s) => s.status === 'active');
+        const resolvedSub =
+          serverSub ||
+          (activeFromList
+            ? {
+                planCode: activeFromList.planCode,
+                planName: activeFromList.planSnapshot?.name || 'Candidate Premium',
+                status: activeFromList.status,
+                amountINR: activeFromList.planSnapshot?.totalPriceINR ?? 299,
+                billingCycle: activeFromList.billingCycle || 'monthly',
+                startsAt: activeFromList.startsAt,
+                endsAt: activeFromList.endsAt,
+                invoiceNumber: activeFromList.invoiceNumber,
+                razorpayPaymentId: activeFromList.razorpayPaymentId,
+              }
+            : null);
+        setActiveSub(resolvedSub);
+        setIsPremiumActive(Boolean(pData?.isPremium || resolvedSub));
       })
       .catch(() => setError('Unable to load career services catalog.'))
       .finally(() => setLoading(false));
@@ -169,8 +240,20 @@ export default function SubscriptionsPage() {
               text: `Payment successful! ID: ${resp.razorpay_payment_id}`,
               tone: 'success',
             });
-            const meRes = await candidateApi.get('/payments/me').catch(() => null);
-            setOrders(meRes?.data?.data?.serviceOrders ?? []);
+            if (purpose === 'candidate_premium') {
+              setIsPremiumActive(true);
+              setActiveSub((prev) => ({
+                planName: 'Candidate Premium',
+                status: 'active',
+                amountINR,
+                billingCycle: 'monthly',
+                startsAt: new Date().toISOString(),
+                endsAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+                razorpayPaymentId: resp.razorpay_payment_id,
+                ...prev,
+              }));
+            }
+            await refreshAccountBilling();
           } catch {
             setStatusBanner({
               text: `Payment received (${resp.razorpay_payment_id}), but verification failed. Please contact support.`,
@@ -239,27 +322,96 @@ export default function SubscriptionsPage() {
           </div>
         )}
 
-        <div className="mt-8 rounded-2xl border border-[#079B55]/30 bg-white p-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="font-serif text-2xl font-bold">Candidate Premium</h2>
-              <p className="mt-1 text-sm text-[#5C6460]">
-                Priority profile visibility, instant job alerts, and application insights.
-              </p>
+        {(() => {
+          const remainingDays =
+            activeSub?.endsAt && !Number.isNaN(new Date(activeSub.endsAt).getTime())
+              ? Math.max(0, Math.ceil((new Date(activeSub.endsAt).getTime() - Date.now()) / 86400000))
+              : null;
+          return (
+            <div
+              className={`mt-8 rounded-2xl border p-5 sm:p-6 ${
+                isPremiumActive
+                  ? 'border-[#079B55]/50 bg-[#E6F5ED]/45'
+                  : 'border-[#079B55]/30 bg-white'
+              }`}
+            >
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  {isPremiumActive ? (
+                    <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#056B3C]">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#079B55]" />
+                      Current Plan • Active
+                    </span>
+                  ) : null}
+                  <h2 className="font-serif text-2xl font-bold">
+                    {activeSub?.planName || 'Candidate Premium'}
+                  </h2>
+                  <p className="mt-1 text-sm text-[#5C6460]">
+                    Priority profile visibility, instant job alerts, and application insights.
+                  </p>
+                </div>
+                <div className="text-left sm:text-right">
+                  <p className="text-2xl font-bold">
+                    {formatINR(activeSub?.amountINR ?? 299)} / {activeSub?.billingCycle || 'month'}
+                  </p>
+                  {isPremiumActive ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex cursor-default items-center justify-center gap-1.5 rounded-lg border border-[#079B55]/30 bg-[#E6F5ED] px-4 py-2.5 text-sm font-semibold text-[#056B3C]"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Current Plan (Active)
+                      </button>
+                      <Link
+                        to="/dashboard?tab=plans"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#079B55] bg-white px-4 py-2.5 text-sm font-semibold text-[#056B3C] hover:bg-[#E6F5ED]"
+                      >
+                        View My Plan
+                      </Link>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => handleOrder('candidate_premium', 299)}
+                      className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C] disabled:opacity-60"
+                    >
+                      {busyKey === 'candidate_premium' ? 'Opening checkout...' : 'Upgrade to Premium'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isPremiumActive && (
+                <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#079B55]/20 pt-4 text-xs sm:grid-cols-3">
+                  <div>
+                    <p className="text-[#5C6460]">Started On</p>
+                    <p className="mt-0.5 font-semibold text-[#151515]">
+                      {activeSub?.startsAt ? formatDate(activeSub.startsAt) : 'Active'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#5C6460]">Valid Until</p>
+                    <p className="mt-0.5 font-semibold text-[#151515]">
+                      {activeSub?.endsAt ? formatDate(activeSub.endsAt) : '30 days from purchase'}
+                      {remainingDays !== null ? (
+                        <span className="ml-1 font-normal text-[#056B3C]">({remainingDays}d left)</span>
+                      ) : null}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[#5C6460]">Payment ID</p>
+                    <p className="mt-0.5 break-all font-mono text-[11px] font-semibold text-[#151515]">
+                      {activeSub?.razorpayPaymentId || activeSub?.invoiceNumber || 'Verified'}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="text-left sm:text-right">
-              <p className="text-2xl font-bold">{formatINR(299)} / month</p>
-              <button
-                type="button"
-                disabled={busyKey !== null}
-                onClick={() => handleOrder('candidate_premium', 299)}
-                className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C] disabled:opacity-60"
-              >
-                {busyKey === 'candidate_premium' ? 'Opening checkout...' : 'Upgrade to Premium'}
-              </button>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         <h2 className="mt-10 font-serif text-2xl font-bold">Optional Career Services</h2>
         {loading ? (

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Calendar, CheckCircle2, Clock } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@essprout/utils';
 import { candidateApi, getStoredUser } from '../lib/api';
@@ -38,6 +39,7 @@ function formatFallbackTitle(val: string) {
 export function PremiumCareerServicesSection() {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [orders, setOrders] = useState<ServiceOrderItem[]>([]);
+  const [isPremiumActive, setIsPremiumActive] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,10 +50,16 @@ export function PremiumCareerServicesSection() {
     Promise.all([
       candidateApi.get('/payments/career-services/catalog'),
       user ? candidateApi.get('/payments/me').catch(() => null) : Promise.resolve(null),
+      user ? candidateApi.get('/candidates/me').catch(() => null) : Promise.resolve(null),
     ])
-      .then(([catRes, meRes]) => {
+      .then(([catRes, meRes, profRes]) => {
         setCatalog(catRes.data?.data ?? []);
-        setOrders(meRes?.data?.data?.serviceOrders ?? []);
+        const meData = meRes?.data?.data;
+        setOrders(meData?.serviceOrders ?? []);
+        const hasActiveSub = Boolean(
+          (meData?.subscriptions ?? []).some((s: { status?: string }) => s.status === 'active')
+        );
+        setIsPremiumActive(Boolean(profRes?.data?.data?.isPremium || profRes?.data?.data?.activeSubscription || hasActiveSub));
       })
       .catch(() => setError('Unable to load career services catalog.'))
       .finally(() => setLoading(false));
@@ -130,7 +138,7 @@ export function PremiumCareerServicesSection() {
           </div>
         )}
 
-        <div className="mt-8 rounded-2xl border border-[#079B55]/30 bg-white p-6">
+        <div className={`mt-8 rounded-2xl border p-6 ${isPremiumActive ? 'border-[#079B55]/50 bg-[#E6F5ED]/40' : 'border-[#079B55]/30 bg-white'}`}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h3 className="font-serif text-2xl font-bold text-[#151515]">Candidate Premium</h3>
@@ -140,13 +148,32 @@ export function PremiumCareerServicesSection() {
             </div>
             <div className="text-left sm:text-right">
               <p className="text-2xl font-bold text-[#151515]">{formatINR(299)} / month</p>
-              <button
-                type="button"
-                onClick={() => handleOrder('candidate_premium', 299)}
-                className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C]"
-              >
-                Upgrade to Premium
-              </button>
+              {isPremiumActive ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex cursor-default items-center justify-center gap-1.5 rounded-lg border border-[#079B55]/30 bg-[#E6F5ED] px-4 py-2.5 text-sm font-semibold text-[#056B3C]"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Current Plan (Active)
+                  </button>
+                  <Link
+                    to="/dashboard?tab=plans"
+                    className="inline-flex items-center justify-center rounded-lg border border-[#079B55] bg-white px-4 py-2.5 text-sm font-semibold text-[#056B3C] hover:bg-[#E6F5ED]"
+                  >
+                    View My Plan
+                  </Link>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleOrder('candidate_premium', 299)}
+                  className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C]"
+                >
+                  Upgrade to Premium
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -17,6 +17,7 @@ export interface IExperienceItem {
   endDate?: Date;
   isCurrent: boolean;
   description?: string;
+  fileName?: string;
 }
 
 export interface IResumeVersion {
@@ -49,7 +50,7 @@ export interface ICandidateProfile extends Document {
   resumeS3Key?: string;
   education: IEducationItem[];
   experience: IExperienceItem[];
-  certifications: Array<{ name: string; issuer?: string; year?: number }>;
+  certifications: Array<{ name: string; issuer?: string; year?: number; fileName?: string }>;
   languages: string[];
   resumes: IResumeVersion[];
   documents: ICandidateDocument[];
@@ -103,6 +104,7 @@ const candidateProfileSchema = new Schema<ICandidateProfile>(
         endDate: { type: Date },
         isCurrent: { type: Boolean, default: false },
         description: { type: String },
+        fileName: { type: String },
       },
     ],
     certifications: [
@@ -110,6 +112,7 @@ const candidateProfileSchema = new Schema<ICandidateProfile>(
         name: { type: String, required: true },
         issuer: { type: String },
         year: { type: Number },
+        fileName: { type: String },
       },
     ],
     languages: [{ type: String }],

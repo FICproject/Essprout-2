@@ -112,6 +112,7 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');
+  const [devOtp, setDevOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -185,8 +186,8 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
           setError(data?.message || 'Registration failed');
           return;
         }
-        const devOtpHint = data?.data?.devOtp ? ` (Dev OTP: ${data.data.devOtp})` : '';
-        setInfo((data?.message || 'Company registered. Please verify the 6-digit OTP.') + devOtpHint);
+        setDevOtp(data?.data?.devOtp || '');
+        setInfo(data?.message || 'Company registered. Please verify the 6-digit OTP.');
         setMode('otp');
       } else if (mode === 'otp') {
         const { data } = await employerApi.post('/auth/otp/verify', { email, otp });
@@ -194,10 +195,12 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
           setError(data?.message || 'OTP verification failed');
           return;
         }
+        setDevOtp('');
         setInfo('Account verified! Please sign in.');
         setMode('login');
       } else if (mode === 'forgot') {
         const { data } = await employerApi.post('/auth/forgot-password', { email });
+        setDevOtp(data?.data?.devOtp || '');
         setInfo(data?.message || 'Recovery OTP sent.');
         setMode('reset');
       } else if (mode === 'reset') {
@@ -206,6 +209,7 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
           otp,
           newPassword,
         });
+        setDevOtp('');
         setInfo(data?.message || 'Password reset. Please sign in.');
         setMode('login');
       }
@@ -214,7 +218,8 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
       if (resp?.code === 'ACCOUNT_UNVERIFIED') {
         setError(resp.message || 'Account not verified.');
         try {
-          await employerApi.post('/auth/otp/request', { email });
+          const otpRes = await employerApi.post('/auth/otp/request', { email });
+          setDevOtp(otpRes?.data?.data?.devOtp || '');
           setInfo('A new verification OTP has been sent to your email/mobile.');
         } catch {
           // ignore
@@ -303,9 +308,10 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
 
         {mode === 'register' ? (
           <EmployerFullRegistrationForm
-            onRegistered={(regEmail, message) => {
-              setEmail(regEmail);
+            onRegistered={(regEmail, message, nextDevOtp) => {
+              setEmail(regEmail.toLowerCase());
               setInfo(message);
+              setDevOtp(nextDevOtp || '');
               setMode('otp');
             }}
           />
@@ -405,7 +411,7 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
               type="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => setEmail(e.target.value.toLowerCase())}
               placeholder="name@company.com or hr@essprout.com"
               className="mt-1.5 w-full rounded-xl border border-[#E2E6E3] px-3.5 py-2.5 text-sm text-[#151515] focus:border-[#2C4364] focus:outline-none"
             />
@@ -437,17 +443,56 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
           )}
 
           {(mode === 'otp' || mode === 'reset') && (
-            <div>
-              <label className="block text-xs font-semibold text-[#151515]">6-Digit OTP</label>
-              <input
-                type="text"
-                required
-                maxLength={6}
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                placeholder="123456"
-                className="mt-1.5 w-full rounded-xl border border-[#E2E6E3] px-3.5 py-2.5 text-sm tracking-widest text-[#151515] focus:border-[#2C4364] focus:outline-none"
-              />
+            <div className="space-y-2.5">
+              {devOtp ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <span>
+                    Mock OTP: <strong className="font-mono tracking-widest">{devOtp}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOtp(devOtp)}
+                    className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                  >
+                    Use OTP
+                  </button>
+                </div>
+              ) : mode === 'otp' ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!email.trim()) {
+                      setError('Enter your registered email first.');
+                      return;
+                    }
+                    setError('');
+                    try {
+                      const { data } = await employerApi.post('/auth/otp/request', { email });
+                      const code = data?.data?.devOtp || '';
+                      setDevOtp(code);
+                      setInfo(code ? 'Mock OTP generated below.' : 'Verification OTP sent.');
+                    } catch (err: unknown) {
+                      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                      setError(msg || 'Could not request OTP.');
+                    }
+                  }}
+                  className="rounded-lg border border-[#2C4364]/30 bg-[#EAEFF5] px-3 py-1.5 text-[11px] font-semibold text-[#1F3048] hover:bg-[#dfe6ef]"
+                >
+                  Get Mock OTP
+                </button>
+              ) : null}
+              <div>
+                <label className="block text-xs font-semibold text-[#151515]">6-Digit OTP</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  className="mt-1.5 w-full rounded-xl border border-[#E2E6E3] px-3.5 py-2.5 text-sm tracking-widest text-[#151515] focus:border-[#2C4364] focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
@@ -494,7 +539,7 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
         </form>
         )}
 
-        <div className="mt-4 flex items-center justify-between text-xs text-[#5C6460]">
+        <div className="mt-4 flex items-center text-xs text-[#5C6460]">
           <button
             type="button"
             onClick={() => {
@@ -506,7 +551,6 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
           >
             {mode === 'login' ? 'Forgot password?' : 'Back to Sign In'}
           </button>
-          <span>External Employer &amp; Internal HR</span>
         </div>
         </div>
       </div>
@@ -718,20 +762,10 @@ function DashboardLayout({
         </div>
 
         <div className="mt-6 border-t border-[#CBB89D]/25 pt-4">
-          <div className="flex items-center gap-2.5 px-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#CBB89D]/25 text-xs font-bold text-[#CBB89D]">
-              {user.role === 'company_owner' ? 'CO' : isEmployer ? 'HR' : 'ES'}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-white">
-                {formatRoleLabel(user.role)}
-              </p>
-              <p className="truncate text-[11px] text-white/60">{user.email}</p>
-            </div>
-          </div>
           <button
+            type="button"
             onClick={onLogout}
-            className="mt-3 flex w-full items-center gap-2.5 rounded-lg border border-[#CBB89D]/30 px-3 py-2 text-xs font-medium text-white/85 hover:bg-[#CBB89D]/15 hover:text-[#CBB89D]"
+            className="inline-flex items-center gap-2 rounded-lg border border-[#CBB89D]/35 px-3 py-1.5 text-xs font-medium text-white/90 transition hover:bg-[#CBB89D]/15 hover:text-[#CBB89D]"
           >
             <LogOut className="h-3.5 w-3.5" />
             Logout
@@ -790,20 +824,10 @@ function DashboardLayout({
               </nav>
             </div>
             <div className="mt-6 border-t border-[#CBB89D]/25 pt-4">
-              <div className="flex items-center gap-2.5 px-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#CBB89D]/25 text-xs font-bold text-[#CBB89D]">
-                  {user.role === 'company_owner' ? 'CO' : isEmployer ? 'HR' : 'ES'}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold text-white">
-                    {formatRoleLabel(user.role)}
-                  </p>
-                  <p className="truncate text-[11px] text-white/60">{user.email}</p>
-                </div>
-              </div>
               <button
+                type="button"
                 onClick={onLogout}
-                className="mt-3 flex w-full items-center gap-2.5 rounded-lg border border-[#CBB89D]/30 px-3 py-2 text-xs font-medium text-white/85 hover:bg-[#CBB89D]/15 hover:text-[#CBB89D]"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#CBB89D]/35 px-3 py-1.5 text-xs font-medium text-white/90 transition hover:bg-[#CBB89D]/15 hover:text-[#CBB89D]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Logout
@@ -814,27 +838,30 @@ function DashboardLayout({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#E2E6E3] bg-white/95 px-4 py-3 backdrop-blur sm:px-6 sm:py-4">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#E2E6E3] bg-white/95 px-4 py-3 backdrop-blur sm:px-6 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E2E6E3] text-[#151515] hover:bg-[#F7F8F6] md:hidden"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E2E6E3] text-[#151515] hover:bg-[#F7F8F6] md:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+          </div>
+          <div className="ml-auto flex min-w-0 items-center justify-end gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="hidden truncate text-xs font-medium text-[#5C6460] sm:inline">
+                {user.email}
+              </span>
               <span className="whitespace-nowrap rounded-full bg-[#EAEFF5] px-2.5 py-1 text-[11px] font-semibold text-[#2C4364]">
                 {formatRoleLabel(user.role)}
               </span>
-              <span className="hidden truncate text-xs text-[#5C6460] sm:inline">{user.email}</span>
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
             <button
+              type="button"
               onClick={onLogout}
-              className="inline-flex min-h-[38px] items-center whitespace-nowrap rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs font-medium text-[#151515] hover:bg-[#F7F8F6] md:hidden"
+              className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-[#E2E6E3] px-3 text-xs font-medium text-[#151515] hover:bg-[#F7F8F6] md:hidden"
             >
               Logout
             </button>

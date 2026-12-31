@@ -603,7 +603,11 @@ async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: 
     : undefined;
 
   if (payment.purpose === 'candidate_premium') {
-    await CandidateProfile.findOneAndUpdate({ userId: payment.userId }, { isPremium: true });
+    await CandidateProfile.findOneAndUpdate(
+      { userId: payment.userId },
+      { $set: { isPremium: true } },
+      { upsert: true }
+    );
     await Subscription.findOneAndUpdate(
       { paymentId: payment._id },
       {

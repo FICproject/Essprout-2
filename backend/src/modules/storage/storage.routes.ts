@@ -1,8 +1,13 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, type AuthenticatedRequest } from '../../middleware/auth.middleware.js';
 import { FileMetadataModel } from '../../database/models/MasterData.js';
-import { createSignedObjectUrl, verifyLocalSignedToken } from '../../services/storage.service.js';
+import {
+  createSignedObjectUrl,
+  readLocalStoredObject,
+  verifyLocalSignedToken,
+  writeLocalStoredObject,
+} from '../../services/storage.service.js';
 
 export const storageRouter = Router();
 
@@ -33,6 +38,11 @@ const signedUploadSchema = z.object({
 const signedDownloadSchema = z.object({
   key: z.string().min(1),
 });
+
+function sanitizeDownloadFileName(name: string): string {
+  const cleaned = name.replace(/[\r\n"\\]/g, '_').replace(/[^\x20-\x7E]/g, '_').trim();
+  return cleaned || 'resume.pdf';
+}
 
 storageRouter.post('/signed-upload', authenticate, async (req: AuthenticatedRequest, res, next) => {
   try {
@@ -87,6 +97,113 @@ storageRouter.post('/signed-download', authenticate, async (req: AuthenticatedRe
   }
 });
 
+storageRouter.put(
+  '/local-object',
+  express.raw({ type: '*/*', limit: '6mb' }),
+  async (req, res, next) => {
+    try {
+      const key = String(req.query.key ?? '');
+      const method = String(req.query.method ?? '');
+      const expires = String(req.query.expires ?? '');
+      const sig = String(req.query.sig ?? '');
+
+      if (
+        !key ||
+        method !== 'PUT' ||
+        !expires ||
+        !sig ||
+        !verifyLocalSignedToken(key, method, expires, sig)
+      ) {
+        res.status(403).json({ success: false, message: 'Invalid or expired signed upload URL' });
+        return;
+      }
+
+      const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (bodyBuffer.length === 0) {
+        res.status(400).json({ success: false, message: 'No file content received' });
+        return;
+      }
+      if (bodyBuffer.length > MAX_FILE_SIZE_BYTES) {
+        res.status(400).json({ success: false, message: 'File size must not exceed 5 MB' });
+        return;
+      }
+
+      const written = await writeLocalStoredObject(key, bodyBuffer);
+      if (!written) {
+        res.status(400).json({ success: false, message: 'Invalid storage object key' });
+        return;
+      }
+
+      await FileMetadataModel.findOneAndUpdate(
+        { s3Key: key },
+        {
+          status: 'uploaded',
+          sizeBytes: bodyBuffer.length,
+        }
+      );
+
+      res.json({
+        success: true,
+        message: 'File uploaded to storage',
+        data: { key, sizeBytes: bodyBuffer.length },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+storageRouter.get('/local-object', async (req, res, next) => {
+  try {
+    const key = String(req.query.key ?? '');
+    const method = String(req.query.method ?? '');
+    const expires = String(req.query.expires ?? '');
+    const sig = String(req.query.sig ?? '');
+
+    if (
+      !key ||
+      method !== 'GET' ||
+      !expires ||
+      !sig ||
+      !verifyLocalSignedToken(key, method, expires, sig)
+    ) {
+      res.status(403).json({ success: false, message: 'Invalid or expired signed download URL' });
+      return;
+    }
+
+    const buffer = await readLocalStoredObject(key);
+    if (!buffer) {
+      res.status(404).json({
+        success: false,
+        message: 'File bytes not found in storage. Please re-upload your resume.',
+      });
+      return;
+    }
+
+    const meta = await FileMetadataModel.findOne({ s3Key: key }).lean();
+    const contentType = meta?.mimeType || 'application/octet-stream';
+    const fileName = sanitizeDownloadFileName(
+      meta?.originalName || key.split('/').pop() || 'download'
+    );
+
+    const wantsInline = String(req.query.inline) === '1';
+    const isSafeInlineType =
+      contentType === 'application/pdf' || contentType.startsWith('image/');
+    const disposition = wantsInline && isSafeInlineType ? 'inline' : 'attachment';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+    );
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
 storageRouter.all('/local-object', (req, res) => {
   const key = String(req.query.key ?? '');
   const method = String(req.query.method ?? '');
@@ -98,9 +215,9 @@ storageRouter.all('/local-object', (req, res) => {
     return;
   }
 
-  res.json({
-    success: true,
-    message: 'Signed private storage URL verified',
-    data: { key, method },
+  res.status(405).json({
+    success: false,
+    message: 'Method not allowed for signed storage object',
   });
 });
+

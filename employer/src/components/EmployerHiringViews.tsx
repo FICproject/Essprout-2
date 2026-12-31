@@ -226,8 +226,8 @@ export function JobPostingsView({
           </button>
         )}
       </div>
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
-      {feedback && <div className="rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] p-3 text-xs text-[#1F3048]">{feedback}</div>}
+      {error && <div className="w-fit max-w-full break-words rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 sm:max-w-lg">{error}</div>}
+      {feedback && <div className="w-fit max-w-full break-words rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] px-3.5 py-2.5 text-xs text-[#1F3048] sm:max-w-lg">{feedback}</div>}
 
       {!approvalsOnly && (showCreateModal || editingJob) && (
         <VacancyWizardModal
@@ -417,12 +417,21 @@ export function JobPostingsView({
 
 export function ApplicationsView() {
   const [apps, setApps] = useState<any[]>([]);
-  const [selected, setSelected] = useState<any>(null);
+  const [profileModal, setProfileModal] = useState<any>(null);
+  const [resumeModal, setResumeModal] = useState<{
+    candidateName: string;
+    jobTitle: string;
+    url: string;
+    inlineUrl: string;
+    fileName: string;
+  } | null>(null);
+  const [resumeBlobUrl, setResumeBlobUrl] = useState<string>('');
+  const [resumeBlobType, setResumeBlobType] = useState<string>('');
+  const [resumeLoading, setResumeLoading] = useState(false);
+  const [resumePreviewError, setResumePreviewError] = useState('');
+  const [loadingActionId, setLoadingActionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editingJob, setEditingJob] = useState<any>(null);
-  const [selectedJob, setSelectedJob] = useState<any>(null);
 
   const load = () => {
     employerApi
@@ -435,12 +444,169 @@ export function ApplicationsView() {
     load();
   }, []);
 
-  const viewCandidate = async (appId: string) => {
+  useEffect(() => {
+    return () => {
+      if (resumeBlobUrl) URL.revokeObjectURL(resumeBlobUrl);
+    };
+  }, [resumeBlobUrl]);
+
+  const closeResumeModal = () => {
+    if (resumeBlobUrl) {
+      URL.revokeObjectURL(resumeBlobUrl);
+      setResumeBlobUrl('');
+    }
+    setResumeBlobType('');
+    setResumePreviewError('');
+    setResumeModal(null);
+  };
+
+  const toApiPath = (rawUrl: string) =>
+    rawUrl.startsWith('/api/v1/') ? rawUrl.slice('/api/v1'.length) : rawUrl;
+
+  const isExternalOrInlineUrl = (rawUrl: string) =>
+    /^https?:\/\//i.test(rawUrl) || /^data:/i.test(rawUrl) || /^blob:/i.test(rawUrl);
+
+  const readBlobError = async (blob: Blob): Promise<string | null> => {
+    try {
+      const text = await blob.text();
+      const parsed = JSON.parse(text);
+      return parsed?.message || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const downloadResume = async (rawUrl: string, fileName = 'resume.pdf') => {
+    const cleanUrl = String(rawUrl || '').trim();
+    if (!cleanUrl) {
+      setError('No resume file available to download.');
+      return;
+    }
+    setError('');
+    if (isExternalOrInlineUrl(cleanUrl)) {
+      const a = document.createElement('a');
+      a.href = cleanUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+    try {
+      const res = await employerApi.get(toApiPath(cleanUrl), { responseType: 'blob' });
+      const blob = res.data as Blob;
+      if (blob.type.includes('application/json')) {
+        const msg = await readBlobError(blob);
+        setError(msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.');
+        return;
+      }
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (err: any) {
+      let msg = err?.response?.data?.message || '';
+      if (!msg && err?.response?.data instanceof Blob) {
+        msg = (await readBlobError(err.response.data)) || '';
+      }
+      setError(
+        msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.'
+      );
+    }
+  };
+
+  const openProfile = async (appId: string) => {
+    setError('');
+    setLoadingActionId(`${appId}:profile`);
     try {
       const { data } = await employerApi.get(`/applications/${appId}/candidate-profile`);
-      setSelected(data.data);
+      setProfileModal(data.data);
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Could not load candidate profile.');
+    } finally {
+      setLoadingActionId(null);
+    }
+  };
+
+  const openResume = async (app: any) => {
+    setError('');
+    setResumePreviewError('');
+    if (resumeBlobUrl) {
+      URL.revokeObjectURL(resumeBlobUrl);
+      setResumeBlobUrl('');
+    }
+    setResumeBlobType('');
+    setLoadingActionId(`${app._id}:resume`);
+    try {
+      const { data } = await employerApi.get(`/applications/${app._id}/candidate-profile`);
+      const signed = data?.data?.resumeSignedUrl;
+      const rawUrl = String(signed?.url || '').trim();
+      if (!rawUrl) {
+        setError('No resume uploaded for this candidate.');
+        return;
+      }
+      const inlineUrl = String(
+        signed?.inlineUrl ||
+          (isExternalOrInlineUrl(rawUrl)
+            ? rawUrl
+            : rawUrl.includes('?')
+            ? `${rawUrl}&inline=1`
+            : `${rawUrl}?inline=1`)
+      ).trim();
+      const fileName = String(signed?.fileName || 'resume.pdf');
+
+      setResumeModal({
+        candidateName: app.candidateId?.fullName || data?.data?.application?.candidateId?.fullName || 'Candidate',
+        jobTitle: app.jobId?.title || data?.data?.application?.jobId?.title || '',
+        url: rawUrl,
+        inlineUrl,
+        fileName,
+      });
+
+      if (isExternalOrInlineUrl(inlineUrl)) {
+        setResumeBlobUrl(inlineUrl);
+        setResumeBlobType(
+          inlineUrl.startsWith('data:image/') || /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(inlineUrl) || /\.(png|jpe?g|webp|gif)$/i.test(fileName)
+            ? 'image/*'
+            : 'application/pdf'
+        );
+      } else {
+        setResumeLoading(true);
+        try {
+          const res = await employerApi.get(toApiPath(inlineUrl), { responseType: 'blob' });
+          const blob = res.data as Blob;
+          if (blob.type.includes('application/json')) {
+            const msg = await readBlobError(blob);
+            setResumePreviewError(
+              msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.'
+            );
+          } else {
+            const objUrl = URL.createObjectURL(blob);
+            setResumeBlobUrl(objUrl);
+            setResumeBlobType(blob.type || (/\.(png|jpe?g|webp|gif)$/i.test(fileName) ? 'image/*' : 'application/pdf'));
+          }
+        } catch (err: any) {
+          let msg = err?.response?.data?.message || '';
+          if (!msg && err?.response?.data instanceof Blob) {
+            msg = (await readBlobError(err.response.data)) || '';
+          }
+          setResumePreviewError(
+            msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.'
+          );
+        } finally {
+          setResumeLoading(false);
+        }
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Could not load candidate resume.');
+    } finally {
+      setLoadingActionId(null);
     }
   };
 
@@ -448,14 +614,22 @@ export function ApplicationsView() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
 
-  const updateStatus = async (appId: string, status: 'shortlisted' | 'selected') => {
+  const updateStatus = async (app: any, status: 'shortlisted' | 'selected') => {
     setError('');
+    setFeedback('');
+    if (status === 'selected' && Array.isArray(app.otherSelectedRoles) && app.otherSelectedRoles.length > 0) {
+      const roles = app.otherSelectedRoles.map((r: any) => r.jobTitle).filter(Boolean).join(', ');
+      setError(
+        `${app.candidateId?.fullName || 'This candidate'} is already selected for another role (${roles || 'another opening'}) in your company.`
+      );
+      return;
+    }
     const reason =
       status === 'shortlisted' ? 'Shortlisted by employer' : 'Selected by employer';
     try {
-      await employerApi.patch(`/applications/${appId}/status`, { status, reason });
+      await employerApi.patch(`/applications/${app._id}/status`, { status, reason });
       setApps((prev) =>
-        prev.map((row) => (row._id === appId ? { ...row, status } : row))
+        prev.map((row) => (row._id === app._id ? { ...row, status } : row))
       );
       setFeedback(`Applicant marked ${status}.`);
       load();
@@ -553,99 +727,206 @@ export function ApplicationsView() {
     }
   };
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <h1 className="font-serif text-2xl font-bold">Candidate Applications</h1>
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
-      {feedback && <div className="rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] p-3 text-xs text-[#1F3048]">{feedback}</div>}
+  const statusBadgeClass = (status: string) => {
+    switch (status) {
+      case 'selected':
+      case 'joined':
+      case 'offer_accepted':
+        return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+      case 'rejected':
+        return 'border-red-200 bg-red-50 text-red-700';
+      case 'withdrawn':
+        return 'border-gray-200 bg-gray-100 text-gray-600';
+      case 'interview_scheduled':
+        return 'border-blue-200 bg-blue-50 text-blue-700';
+      case 'shortlisted':
+        return 'border-[#2C4364]/25 bg-[#EAEFF5] text-[#1F3048]';
+      default:
+        return 'border-amber-200 bg-amber-50 text-amber-800';
+    }
+  };
 
-      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5 space-y-3">
+  const renderActionButtons = (a: any) => (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <button
+        type="button"
+        disabled={loadingActionId === `${a._id}:profile`}
+        onClick={() => openProfile(a._id)}
+        className="whitespace-nowrap rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-medium text-[#151515] hover:border-[#2C4364] hover:bg-[#F7F8F6] disabled:opacity-60"
+      >
+        {loadingActionId === `${a._id}:profile` ? 'Loading...' : 'Profile'}
+      </button>
+      <button
+        type="button"
+        disabled={loadingActionId === `${a._id}:resume`}
+        onClick={() => openResume(a)}
+        className="whitespace-nowrap rounded-lg border border-[#2C4364]/30 bg-[#EAEFF5]/60 px-3 py-1.5 font-medium text-[#1F3048] hover:border-[#2C4364] hover:bg-[#EAEFF5] disabled:opacity-60"
+      >
+        {loadingActionId === `${a._id}:resume` ? 'Opening...' : 'Resume'}
+      </button>
+      {a.status === 'selected' || a.status === 'joined' || a.status === 'rejected' || a.status === 'withdrawn' ? null : a.status === 'interview_scheduled' ? (
+        <>
+          <button
+            type="button"
+            onClick={() => updateStatus(a, 'selected')}
+            className="whitespace-nowrap rounded-lg bg-[#2C4364] px-3 py-1.5 font-medium text-white hover:bg-[#1F3048]"
+          >
+            Select
+          </button>
+          <button
+            type="button"
+            onClick={() => openRejectModal(a)}
+            className="whitespace-nowrap rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium text-red-700 hover:bg-red-50"
+          >
+            Reject
+          </button>
+        </>
+      ) : (
+        <>
+          {a.status !== 'shortlisted' && (
+            <button
+              type="button"
+              onClick={() => updateStatus(a, 'shortlisted')}
+              className="whitespace-nowrap rounded-lg border border-[#2C4364] bg-white px-3 py-1.5 font-medium text-[#2C4364] hover:bg-[#EAEFF5]"
+            >
+              Shortlist
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openScheduleModal(a)}
+            className="whitespace-nowrap rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-medium text-[#151515] hover:bg-[#F7F8F6]"
+          >
+            Schedule Interview
+          </button>
+          <button
+            type="button"
+            onClick={() => updateStatus(a, 'selected')}
+            className="whitespace-nowrap rounded-lg bg-[#2C4364] px-3 py-1.5 font-medium text-white hover:bg-[#1F3048]"
+          >
+            Select
+          </button>
+          <button
+            type="button"
+            onClick={() => openRejectModal(a)}
+            className="whitespace-nowrap rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium text-red-700 hover:bg-red-50"
+          >
+            Reject
+          </button>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div>
+        <h1 className="font-serif text-2xl font-bold">Candidate Applications</h1>
+        <p className="mt-1 text-xs text-[#5C6460]">
+          Review applicant profiles, preview resumes, schedule interviews, and avoid selecting the same candidate for multiple roles.
+        </p>
+      </div>
+      {error && (
+        <div className="w-fit max-w-full break-words rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 sm:max-w-lg">
+          {error}
+        </div>
+      )}
+      {feedback && (
+        <div className="w-fit max-w-full break-words rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] px-3.5 py-2.5 text-xs text-[#1F3048] sm:max-w-lg">
+          {feedback}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-[#E2E6E3] bg-white">
         {apps.length === 0 ? (
-          <p className="text-xs text-[#5C6460]">No applications received yet.</p>
+          <p className="p-6 text-xs text-[#5C6460]">No applications received yet.</p>
         ) : (
-          apps.map((a) => (
-            <div key={a._id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E6E3] pb-3 last:border-0">
-              <div>
-                <p className="font-semibold">{a.candidateId?.fullName} — {a.jobId?.title}</p>
-                <p className="mt-0.5 text-xs text-[#5C6460]">Status: <strong className="capitalize">{a.status.replace(/_/g, ' ')}</strong></p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => viewCandidate(a._id)}
-                  className="whitespace-nowrap rounded-lg border border-[#E2E6E3] px-3 py-1.5 font-medium hover:bg-[#F7F8F6]"
-                >
-                  Profile &amp; Resume
-                </button>
-                {a.status === 'selected' || a.status === 'joined' ? (
-                  <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-700 capitalize">
-                    {a.status}
-                  </span>
-                ) : a.status === 'rejected' ? (
-                  <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 font-semibold text-red-700">
-                    Rejected
-                  </span>
-                ) : a.status === 'withdrawn' ? (
-                  <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-gray-200 bg-gray-100 px-3 py-1.5 font-semibold text-gray-600">
-                    Withdrawn
-                  </span>
-                ) : a.status === 'interview_scheduled' ? (
-                  <>
-                    <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 font-semibold text-blue-700">
-                      Interview Scheduled
+          <>
+            {/* Mobile cards */}
+            <div className="divide-y divide-[#E2E6E3] md:hidden">
+              {apps.map((a) => (
+                <div key={a._id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#151515]">{a.candidateId?.fullName || 'Candidate'}</p>
+                      <p className="mt-0.5 text-xs text-[#5C6460]">Role: <span className="font-medium text-[#151515]">{a.jobId?.title || '—'}</span></p>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusBadgeClass(a.status)}`}
+                    >
+                      {String(a.status || '').replace(/_/g, ' ')}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => updateStatus(a._id, 'selected')}
-                      className="whitespace-nowrap rounded-lg bg-[#2C4364] px-3 py-1.5 font-medium text-white hover:bg-[#1F3048]"
-                    >
-                      Select
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openRejectModal(a)}
-                      className="whitespace-nowrap rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50"
-                    >
-                      Reject
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {a.status !== 'shortlisted' && (
-                      <button
-                        type="button"
-                        onClick={() => updateStatus(a._id, 'shortlisted')}
-                        className="whitespace-nowrap rounded-lg border border-[#2C4364] px-3 py-1.5 font-medium text-[#2C4364] hover:bg-[#EAEFF5]"
-                      >
-                        Shortlist
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openScheduleModal(a)}
-                      className="whitespace-nowrap rounded-lg border border-[#E2E6E3] px-3 py-1.5 font-medium hover:bg-[#F7F8F6]"
-                    >
-                      Schedule Interview
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateStatus(a._id, 'selected')}
-                      className="whitespace-nowrap rounded-lg bg-[#2C4364] px-3 py-1.5 font-medium text-white hover:bg-[#1F3048]"
-                    >
-                      Select
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openRejectModal(a)}
-                      className="whitespace-nowrap rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50"
-                    >
-                      Reject
-                    </button>
-                  </>
-                )}
-              </div>
+                  </div>
+                  {(a.totalApplicationsInCompany > 1 || (a.otherSelectedRoles?.length ?? 0) > 0) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {a.totalApplicationsInCompany > 1 && (
+                        <span className="rounded-full bg-[#EAEFF5] px-2 py-0.5 text-[10px] font-medium text-[#1F3048]">
+                          Applied to {a.totalApplicationsInCompany} roles
+                        </span>
+                      )}
+                      {(a.otherSelectedRoles?.length ?? 0) > 0 && (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Also selected: {a.otherSelectedRoles.map((r: any) => r.jobTitle).filter(Boolean).join(', ')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {renderActionButtons(a)}
+                </div>
+              ))}
             </div>
-          ))
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[780px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-[11px] uppercase tracking-wide text-[#5C6460]">
+                    <th className="px-4 py-3 font-semibold">Candidate Name</th>
+                    <th className="px-4 py-3 font-semibold">Role Applied</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E6E3]">
+                  {apps.map((a) => (
+                    <tr key={a._id} className="align-middle hover:bg-[#F7F8F6]/60">
+                      <td className="px-4 py-3.5">
+                        <p className="text-sm font-semibold text-[#151515]">{a.candidateId?.fullName || 'Candidate'}</p>
+                        {a.candidateId?.email && (
+                          <p className="mt-0.5 text-[11px] text-[#5C6460]">{a.candidateId.email}</p>
+                        )}
+                        {(a.totalApplicationsInCompany > 1 || (a.otherSelectedRoles?.length ?? 0) > 0) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {a.totalApplicationsInCompany > 1 && (
+                              <span className="rounded-full bg-[#EAEFF5] px-2 py-0.5 text-[10px] font-medium text-[#1F3048]">
+                                Applied to {a.totalApplicationsInCompany} roles
+                              </span>
+                            )}
+                            {(a.otherSelectedRoles?.length ?? 0) > 0 && (
+                              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Also selected: {a.otherSelectedRoles.map((r: any) => r.jobTitle).filter(Boolean).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-sm font-medium text-[#151515]">
+                        {a.jobId?.title || '—'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold capitalize ${statusBadgeClass(a.status)}`}
+                        >
+                          {String(a.status || '').replace(/_/g, ' ')}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5">{renderActionButtons(a)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
@@ -819,120 +1100,176 @@ export function ApplicationsView() {
         </div>
       )}
 
-      {selected && (
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-6 space-y-4 text-xs">
-          <div className="flex items-start justify-between border-b border-[#E2E6E3] pb-3">
-            <div>
-              <h2 className="font-serif text-xl font-bold text-[#151515]">
-                {selected.application?.candidateId?.fullName || 'Candidate'}
-              </h2>
-              <p className="mt-0.5 text-[#5C6460]">
-                {selected.application?.candidateId?.email || '—'}
-                {selected.application?.candidateId?.phone
-                  ? ` • ${selected.application.candidateId.phone}`
-                  : ''}
-              </p>
+      {profileModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setProfileModal(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#E2E6E3] pb-3">
+              <div>
+                <h2 className="font-serif text-xl font-bold text-[#151515]">
+                  {profileModal.application?.candidateId?.fullName || 'Candidate Profile'}
+                </h2>
+                <p className="mt-0.5 text-[#5C6460]">
+                  {profileModal.application?.candidateId?.email || '—'}
+                  {profileModal.application?.candidateId?.phone
+                    ? ` • ${profileModal.application.candidateId.phone}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModal(null)}
+                className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 font-medium text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
+              >
+                Close
+              </button>
             </div>
-            <button onClick={() => setSelected(null)} className="rounded-lg border border-[#E2E6E3] px-3 py-1 text-[#5C6460] hover:text-[#151515]">
-              Close
-            </button>
-          </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <div><span className="text-[#5C6460]">Headline:</span> <span className="font-semibold">{selected.profile?.headline || '—'}</span></div>
-            <div><span className="text-[#5C6460]">Qualification:</span> <span className="font-semibold">{selected.profile?.qualification || '—'}</span></div>
-            <div><span className="text-[#5C6460]">Experience:</span> <span className="font-semibold">{selected.profile?.experienceYears ?? 0} yrs</span></div>
-            <div><span className="text-[#5C6460]">Current City:</span> <span className="font-semibold">{selected.profile?.currentCity || '—'}</span></div>
-            <div><span className="text-[#5C6460]">Preferred Locations:</span> <span className="font-semibold">{(selected.profile?.preferredLocations ?? []).join(', ') || '—'}</span></div>
-            <div><span className="text-[#5C6460]">Expected CTC:</span> <span className="font-semibold">{selected.profile?.expectedSalaryINR ? `₹${selected.profile.expectedSalaryINR}` : '—'}</span></div>
-            <div><span className="text-[#5C6460]">Notice Period:</span> <span className="font-semibold">{selected.profile?.noticePeriodDays != null ? `${selected.profile.noticePeriodDays} days` : '—'}</span></div>
-            <div><span className="text-[#5C6460]">Languages:</span> <span className="font-semibold">{(selected.profile?.languages ?? []).join(', ') || '—'}</span></div>
-          </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div><span className="text-[#5C6460]">Headline:</span> <span className="font-semibold">{profileModal.profile?.headline || '—'}</span></div>
+              <div><span className="text-[#5C6460]">Qualification:</span> <span className="font-semibold">{profileModal.profile?.qualification || '—'}</span></div>
+              <div><span className="text-[#5C6460]">Experience:</span> <span className="font-semibold">{profileModal.profile?.experienceYears ?? 0} yrs</span></div>
+              <div><span className="text-[#5C6460]">Current City:</span> <span className="font-semibold">{profileModal.profile?.currentCity || '—'}</span></div>
+              <div><span className="text-[#5C6460]">Preferred Locations:</span> <span className="font-semibold">{(profileModal.profile?.preferredLocations ?? []).join(', ') || '—'}</span></div>
+              <div><span className="text-[#5C6460]">Expected CTC:</span> <span className="font-semibold">{profileModal.profile?.expectedSalaryINR ? `₹${profileModal.profile.expectedSalaryINR}` : '—'}</span></div>
+              <div><span className="text-[#5C6460]">Notice Period:</span> <span className="font-semibold">{profileModal.profile?.noticePeriodDays != null ? `${profileModal.profile.noticePeriodDays} days` : '—'}</span></div>
+              <div><span className="text-[#5C6460]">Languages:</span> <span className="font-semibold">{(profileModal.profile?.languages ?? []).join(', ') || '—'}</span></div>
+            </div>
 
-          <div>
-            <p className="font-semibold text-[#151515]">Skills</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {(selected.profile?.skills ?? []).length > 0 ? (
-                selected.profile.skills.map((skill: string) => (
-                  <span key={skill} className="rounded-full bg-[#EAEFF5] px-2.5 py-0.5 text-[11px] font-medium text-[#2C4364]">
-                    {skill}
-                  </span>
-                ))
+            <div>
+              <p className="font-semibold text-[#151515]">Skills</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {(profileModal.profile?.skills ?? []).length > 0 ? (
+                  profileModal.profile.skills.map((skill: string) => (
+                    <span key={skill} className="rounded-full bg-[#EAEFF5] px-2.5 py-0.5 text-[11px] font-medium text-[#2C4364]">
+                      {skill}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[#5C6460]">—</span>
+                )}
+              </div>
+            </div>
+
+            {(profileModal.profile?.education ?? []).length > 0 && (
+              <div>
+                <p className="font-semibold text-[#151515]">Education</p>
+                <div className="mt-1 space-y-1">
+                  {profileModal.profile.education.map((ed: any, idx: number) => (
+                    <p key={idx} className="text-[#5C6460]">
+                      <span className="font-medium text-[#151515]">{ed.degree}</span> — {ed.institution}
+                      {ed.year ? ` (${ed.year})` : ''}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(profileModal.profile?.experience ?? []).length > 0 && (
+              <div>
+                <p className="font-semibold text-[#151515]">Work Experience</p>
+                <div className="mt-1 space-y-1">
+                  {profileModal.profile.experience.map((ex: any, idx: number) => (
+                    <p key={idx} className="text-[#5C6460]">
+                      <span className="font-medium text-[#151515]">{ex.role || ex.title}</span> at {ex.company}
+                      {ex.duration ? ` (${ex.duration})` : ''}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-[#E2E6E3] pt-3">
+              {profileModal.resumeSignedUrl?.url && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = profileModal.resumeSignedUrl.url;
+                    const fileName = profileModal.resumeSignedUrl.fileName || 'resume.pdf';
+                    downloadResume(url, fileName);
+                  }}
+                  className="rounded-lg bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048]"
+                >
+                  Download Resume
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setProfileModal(null)}
+                className="rounded-lg border border-[#E2E6E3] px-4 py-2 font-semibold text-[#151515] hover:bg-[#F7F8F6]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resumeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-5"
+          onClick={closeResumeModal}
+        >
+          <div
+            className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E6E3] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#E2E6E3] px-4 py-3 sm:px-5">
+              <div className="min-w-0">
+                <h2 className="truncate font-serif text-lg font-bold text-[#151515]">
+                  {resumeModal.candidateName} — Resume
+                </h2>
+                <p className="truncate text-xs text-[#5C6460]">
+                  {resumeModal.jobTitle ? `${resumeModal.jobTitle} • ` : ''}
+                  {resumeModal.fileName}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => downloadResume(resumeModal.url, resumeModal.fileName)}
+                  className="whitespace-nowrap rounded-lg bg-[#2C4364] px-3.5 py-1.5 font-semibold text-white hover:bg-[#1F3048]"
+                >
+                  Download Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={closeResumeModal}
+                  className="whitespace-nowrap rounded-lg border border-[#E2E6E3] px-3 py-1.5 font-medium text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex min-h-[360px] flex-1 items-center justify-center overflow-auto bg-[#F7F8F6] p-4">
+              {resumeLoading ? (
+                <p className="text-sm text-[#5C6460]">Loading resume preview...</p>
+              ) : resumePreviewError ? (
+                <div className="max-w-md rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center text-xs text-red-700">
+                  {resumePreviewError}
+                </div>
+              ) : !resumeBlobUrl ? (
+                <p className="text-sm text-[#5C6460]">Preview unavailable.</p>
+              ) : resumeBlobType.startsWith('image/') ? (
+                <img
+                  src={resumeBlobUrl}
+                  alt={resumeModal.fileName}
+                  className="max-h-[75dvh] max-w-full rounded-lg border border-[#E2E6E3] bg-white object-contain shadow-sm"
+                />
               ) : (
-                <span className="text-[#5C6460]">—</span>
+                <iframe
+                  src={resumeBlobUrl}
+                  title={resumeModal.fileName}
+                  className="h-[75dvh] w-full rounded-lg border border-[#E2E6E3] bg-white"
+                />
               )}
             </div>
           </div>
-
-          {(selected.profile?.education ?? []).length > 0 && (
-            <div>
-              <p className="font-semibold text-[#151515]">Education</p>
-              <div className="mt-1 space-y-1">
-                {selected.profile.education.map((ed: any, idx: number) => (
-                  <p key={idx} className="text-[#5C6460]">
-                    <span className="font-medium text-[#151515]">{ed.degree}</span> — {ed.institution}
-                    {ed.year ? ` (${ed.year})` : ''}
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {(selected.profile?.experience ?? []).length > 0 && (
-            <div>
-              <p className="font-semibold text-[#151515]">Work Experience</p>
-              <div className="mt-1 space-y-1">
-                {selected.profile.experience.map((ex: any, idx: number) => (
-                  <p key={idx} className="text-[#5C6460]">
-                    <span className="font-medium text-[#151515]">{ex.role || ex.title}</span> at {ex.company}
-                    {ex.duration ? ` (${ex.duration})` : ''}
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {selected.resumeSignedUrl?.url && (
-            <div className="border-t border-[#E2E6E3] pt-3">
-              <button
-                type="button"
-                onClick={async () => {
-                  const rawUrl = String(selected.resumeSignedUrl.url || '').trim();
-                  if (!rawUrl) return;
-                  if (/^https?:\/\//i.test(rawUrl) || /^data:/i.test(rawUrl) || /^blob:/i.test(rawUrl)) {
-                    const a = document.createElement('a');
-                    a.href = rawUrl;
-                    a.target = '_blank';
-                    a.rel = 'noopener noreferrer';
-                    a.download = selected.resumeSignedUrl?.fileName || 'resume.pdf';
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    return;
-                  }
-                  try {
-                    const requestUrl = rawUrl.startsWith('/api/v1/')
-                      ? rawUrl.slice('/api/v1'.length)
-                      : rawUrl;
-                    const res = await employerApi.get(requestUrl, { responseType: 'blob' });
-                    const blobUrl = URL.createObjectURL(res.data);
-                    const a = document.createElement('a');
-                    a.href = blobUrl;
-                    a.download = selected.resumeSignedUrl?.fileName || 'resume.pdf';
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    URL.revokeObjectURL(blobUrl);
-                  } catch {
-                    setError('Unable to download resume. Please try again.');
-                  }
-                }}
-                className="inline-block rounded-lg bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048]"
-              >
-                Download Resume
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>

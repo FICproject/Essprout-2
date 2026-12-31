@@ -9,7 +9,10 @@ interface LeadRow {
   email: string;
   phone: string;
   qualification: string;
+  preferredRole?: string;
+  designation?: string;
   skills: string[];
+  softSkills?: string[];
   experienceYears: number;
   category: string;
   location: string;
@@ -35,19 +38,22 @@ export function CandidateLeadsView() {
     fullName: '',
     email: '',
     phone: '',
+    preferredRole: '',
     qualification: 'Graduate',
     skillsText: '',
-    experienceYears: 0,
+    softSkillsText: '',
+    experienceYears: '',
     category: 'IT & Software',
     location: 'Bengaluru',
-    source: 'manual' as 'excel' | 'pdf' | 'resume' | 'manual',
+    source: 'manual' as 'excel' | 'pdf' | 'ocr' | 'word' | 'csv' | 'image' | 'resume' | 'manual',
     resumeName: '',
   });
 
-  const load = () => {
+  const load = (searchOverride?: string) => {
+    const queryText = (searchOverride !== undefined ? searchOverride : search).trim();
     setLoading(true);
     setError('');
-    const baseParams = search ? { q: search } : {};
+    const baseParams = queryText ? { q: queryText } : {};
     Promise.all([
       adminApi.get('/admin/leads', { params: baseParams }),
       adminApi.get('/admin/leads', { params: { ...baseParams, deleted: 'true' } }).catch(() => null),
@@ -90,27 +96,37 @@ export function CandidateLeadsView() {
     e.preventDefault();
     setError('');
     setFeedback('');
+    const phoneDigits = form.phone.replace(/\D/g, '');
+    if (phoneDigits.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
     try {
       await adminApi.post('/admin/leads', {
-        fullName: form.fullName,
-        email: form.email,
-        phone: form.phone,
-        qualification: form.qualification,
+        fullName: form.fullName.trim(),
+        email: form.email.trim(),
+        phone: phoneDigits,
+        preferredRole: form.preferredRole.trim() || undefined,
+        designation: form.preferredRole.trim() || undefined,
+        qualification: form.qualification.trim() || 'Graduate',
         skills: form.skillsText.split(',').map((s) => s.trim()).filter(Boolean),
+        softSkills: form.softSkillsText.split(',').map((s) => s.trim()).filter(Boolean),
         experienceYears: Number(form.experienceYears) || 0,
-        category: form.category,
-        location: form.location,
+        category: form.category.trim() || 'IT & Software',
+        location: form.location.trim() || 'Bengaluru',
         source: form.source,
         resumeName: form.resumeName || undefined,
       });
-      setFeedback(`Added candidate lead ${form.fullName}.`);
+      setFeedback(`Added candidate lead ${form.fullName.trim()}.`);
       setForm({
         fullName: '',
         email: '',
         phone: '',
+        preferredRole: '',
         qualification: 'Graduate',
         skillsText: '',
-        experienceYears: 0,
+        softSkillsText: '',
+        experienceYears: '',
         category: 'IT & Software',
         location: 'Bengaluru',
         source: 'manual',
@@ -231,11 +247,16 @@ export function CandidateLeadsView() {
             const slug = fullName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '') || 'candidate';
             email = `${slug}.${idx + 1}@lead.essprout.local`;
           }
-          if (!phone || phone.length < 6) {
+          const phoneDigits = phone.replace(/\D/g, '');
+          if (phoneDigits.length >= 10) {
+            phone = phoneDigits.slice(-10);
+          } else {
             phone = '0000000000';
           }
 
           const skillsRaw = getVal(row, ['skills', 'skill', 'keyskills', 'technicalskills', 'skillset']);
+          const softSkillsRaw = getVal(row, ['softskills', 'softskill']);
+          const preferredRoleRaw = getVal(row, ['preferredrole', 'jobrole', 'role', 'designation', 'position', 'jobtitle']);
           const expRaw = getVal(row, ['experience', 'experienceyears', 'exp', 'years', 'totalexperience', 'expyrs']);
           const rawSource = getVal(row, ['source']).toLowerCase();
           const source: 'excel' | 'pdf' | 'resume' | 'manual' =
@@ -245,8 +266,11 @@ export function CandidateLeadsView() {
             fullName,
             email,
             phone,
+            preferredRole: preferredRoleRaw || undefined,
+            designation: preferredRoleRaw || undefined,
             qualification: getVal(row, ['qualification', 'education', 'degree', 'highestqualification']) || 'Graduate',
             skills: skillsRaw ? skillsRaw.split(/[;|,]/).map((s) => s.trim()).filter(Boolean) : [],
+            softSkills: softSkillsRaw ? softSkillsRaw.split(/[;|,]/).map((s) => s.trim()).filter(Boolean) : [],
             experienceYears: Number.parseFloat(expRaw) || 0,
             category: getVal(row, ['category', 'domain', 'department', 'role', 'jobrole']) || 'IT & Software',
             location: getVal(row, ['location', 'city', 'address', 'currentlocation', 'preferredlocation']) || 'Bengaluru',
@@ -398,12 +422,9 @@ export function CandidateLeadsView() {
       </div>
 
       {analytics && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-9">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
           {[
             { label: 'Total', value: analytics.total ?? 0 },
-            { label: 'Approved', value: analytics.approved ?? 0 },
-            { label: 'Pending', value: analytics.pending ?? 0 },
-            { label: 'Rejected', value: analytics.rejected ?? 0 },
             { label: 'Manual', value: analytics.manual ?? 0 },
             { label: 'Excel/CSV', value: analytics.excel ?? 0 },
             { label: 'PDF', value: analytics.pdf ?? 0 },
@@ -462,15 +483,174 @@ export function CandidateLeadsView() {
         </div>
         {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">{error}</div>}
         {feedback && <div className="rounded-xl border border-[#1E354D]/30 bg-[#FFF4DC] px-4 py-2.5 text-xs text-[#152638]">{feedback}</div>}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
-          <input required placeholder="Full Name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input required type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input required placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input placeholder="Qualification" value={form.qualification} onChange={(e) => setForm({ ...form, qualification: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input placeholder="Skills (comma separated)" value={form.skillsText} onChange={(e) => setForm({ ...form, skillsText: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input type="number" min={0} placeholder="Experience (yrs)" value={form.experienceYears} onChange={(e) => setForm({ ...form, experienceYears: Number(e.target.value) })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input placeholder="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-          <input placeholder="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="min-w-0">
+            <label htmlFor="lead-full-name" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Full Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="lead-full-name"
+              required
+              placeholder="e.g. Karthik Raj"
+              value={form.fullName}
+              onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-email" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Email <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="lead-email"
+              required
+              type="email"
+              placeholder="e.g. karthik@example.com"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-phone" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Mobile Number (10 digits) <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="lead-phone"
+              required
+              type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              pattern="[0-9]{10}"
+              placeholder="10-digit mobile number"
+              value={form.phone}
+              onChange={(e) =>
+                setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })
+              }
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-preferred-role" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Job Role / Preferred Role
+            </label>
+            <input
+              id="lead-preferred-role"
+              placeholder="e.g. Full Stack Developer"
+              value={form.preferredRole}
+              onChange={(e) => setForm({ ...form, preferredRole: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-qualification" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Qualification
+            </label>
+            <input
+              id="lead-qualification"
+              placeholder="e.g. B.E CSE, MCA"
+              value={form.qualification}
+              onChange={(e) => setForm({ ...form, qualification: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-skills" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Skills (comma separated)
+            </label>
+            <input
+              id="lead-skills"
+              placeholder="e.g. Python, Django, MySQL"
+              value={form.skillsText}
+              onChange={(e) => setForm({ ...form, skillsText: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-soft-skills" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Soft Skills (comma separated)
+            </label>
+            <input
+              id="lead-soft-skills"
+              placeholder="e.g. Communication, Leadership"
+              value={form.softSkillsText}
+              onChange={(e) => setForm({ ...form, softSkillsText: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-experience" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Experience (Years)
+            </label>
+            <input
+              id="lead-experience"
+              type="number"
+              min={0}
+              max={60}
+              step="0.5"
+              placeholder="0"
+              value={form.experienceYears}
+              onChange={(e) => setForm({ ...form, experienceYears: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-category" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Category
+            </label>
+            <input
+              id="lead-category"
+              placeholder="e.g. IT & Software"
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-location" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Location
+            </label>
+            <input
+              id="lead-location"
+              placeholder="e.g. Bengaluru"
+              value={form.location}
+              onChange={(e) => setForm({ ...form, location: e.target.value })}
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="lead-source" className="mb-1 block text-[11px] font-semibold text-[#5C6460]">
+              Source
+            </label>
+            <select
+              id="lead-source"
+              value={form.source}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  source: e.target.value as
+                    | 'excel'
+                    | 'pdf'
+                    | 'ocr'
+                    | 'word'
+                    | 'csv'
+                    | 'image'
+                    | 'resume'
+                    | 'manual',
+                })
+              }
+              className="w-full min-w-0 rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            >
+              <option value="manual">Manual</option>
+              <option value="excel">Excel</option>
+              <option value="csv">CSV</option>
+              <option value="pdf">PDF</option>
+              <option value="resume">Resume</option>
+              <option value="ocr">OCR</option>
+              <option value="word">Word</option>
+              <option value="image">Image</option>
+            </select>
+          </div>
         </div>
         <div className="flex justify-end">
           <button type="submit" className="w-full rounded-xl bg-[#1E354D] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#152638] sm:w-auto sm:py-2">
@@ -512,18 +692,39 @@ export function CandidateLeadsView() {
           )}
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, skill, email, or location..."
-            className="w-full min-w-0 flex-1 rounded-xl border border-[#E2E6E3] px-3.5 py-2 text-sm"
-          />
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+          <div className="relative min-w-0 flex-1">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  load();
+                }
+              }}
+              placeholder="Search by name, job role, skills, location (comma separated, e.g. Hyderabad, Java)..."
+              className="h-10 w-full min-w-0 rounded-xl border border-[#E2E6E3] bg-white pl-3.5 pr-9 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearch('');
+                  load('');
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
-            onClick={load}
-            className="w-full shrink-0 rounded-xl border border-[#E2E6E3] px-4 py-2 text-xs font-semibold hover:bg-[#F7F8F6] sm:w-auto"
+            onClick={() => load()}
+            className="inline-flex h-10 w-full shrink-0 items-center justify-center rounded-xl bg-[#1E354D] px-5 text-xs font-semibold text-white transition hover:bg-[#152638] sm:w-auto"
           >
             Search
           </button>
@@ -559,12 +760,17 @@ export function CandidateLeadsView() {
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                  <div className="col-span-2 min-w-0">
+                    <span className="text-[#5C6460]">Job Role: </span>
+                    <span className="font-medium text-[#151515]">{l.preferredRole || l.designation || '—'}</span>
+                  </div>
                   <div className="min-w-0">
                     <span className="text-[#5C6460]">Qualification: </span>
-                    <span className="font-medium text-[#151515]">
-                      {l.qualification}
-                      {l.experienceYears > 0 ? ` (${l.experienceYears} yrs)` : ''}
-                    </span>
+                    <span className="font-medium text-[#151515]">{l.qualification || '—'}</span>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[#5C6460]">Experience: </span>
+                    <span className="font-medium text-[#151515]">{l.experienceYears ?? 0} yrs</span>
                   </div>
                   <div className="min-w-0">
                     <span className="text-[#5C6460]">Location: </span>
@@ -574,6 +780,12 @@ export function CandidateLeadsView() {
                     <span className="text-[#5C6460]">Skills: </span>
                     <span className="text-[#151515]">{(l.skills ?? []).join(', ') || '—'}</span>
                   </div>
+                  {(l.softSkills ?? []).length > 0 && (
+                    <div className="col-span-2 min-w-0">
+                      <span className="text-[#5C6460]">Soft Skills: </span>
+                      <span className="text-[#151515]">{l.softSkills!.join(', ')}</span>
+                    </div>
+                  )}
                   <div className="col-span-2 flex min-w-0 items-center gap-1.5">
                     <span className="text-[#5C6460]">Source:</span>
                     <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#1E354D] border border-[#E2E6E3]">
@@ -635,46 +847,56 @@ export function CandidateLeadsView() {
         </div>
 
         {/* Desktop table */}
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[760px] text-left text-sm">
+        <div className="hidden overflow-x-auto rounded-xl border border-[#E2E6E3] md:block">
+          <table className="w-full min-w-[960px] text-left text-sm">
             <thead>
-              <tr className="border-b border-[#E2E6E3] text-xs uppercase text-[#5C6460]">
-                <th className="px-3 py-2">Candidate</th>
-                <th className="px-3 py-2">Qualification</th>
-                <th className="px-3 py-2">Skills</th>
-                <th className="px-3 py-2">Location</th>
-                <th className="px-3 py-2">Source</th>
-                <th className="px-3 py-2">{viewTab === 'deleted' ? 'Deleted At' : 'Status'}</th>
-                <th className="px-3 py-2">Actions</th>
+              <tr className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-[11px] uppercase tracking-wide text-[#5C6460]">
+                <th className="px-3.5 py-3 font-semibold">Candidate</th>
+                <th className="px-3.5 py-3 font-semibold">Job Role</th>
+                <th className="px-3.5 py-3 font-semibold">Qualification</th>
+                <th className="px-3.5 py-3 font-semibold">Experience</th>
+                <th className="px-3.5 py-3 font-semibold">Skills</th>
+                <th className="px-3.5 py-3 font-semibold">Location</th>
+                <th className="px-3.5 py-3 font-semibold">Source</th>
+                <th className="px-3.5 py-3 font-semibold">{viewTab === 'deleted' ? 'Deleted At' : 'Status'}</th>
+                <th className="px-3.5 py-3 font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} className="px-3 py-4 text-xs text-[#5C6460]">Loading leads...</td></tr>
+                <tr><td colSpan={9} className="px-3.5 py-6 text-center text-xs text-[#5C6460]">Loading leads...</td></tr>
               ) : activeRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-4 text-xs text-[#5C6460]">
+                  <td colSpan={9} className="px-3.5 py-6 text-center text-xs text-[#5C6460]">
                     {viewTab === 'deleted' ? 'No deleted candidate leads.' : 'No candidate leads uploaded yet.'}
                   </td>
                 </tr>
               ) : (
                 activeRows.map((l) => (
-                  <tr key={l._id} className="border-b border-[#E2E6E3] last:border-0">
-                    <td className="px-3 py-2">
-                      <p className="font-medium">{l.fullName}</p>
+                  <tr key={l._id} className="border-b border-[#E2E6E3] last:border-0 hover:bg-[#F7F8F6]/50">
+                    <td className="px-3.5 py-3">
+                      <p className="font-medium text-[#151515]">{l.fullName}</p>
                       <p className="text-xs text-[#5C6460]">{l.email} • {l.phone}</p>
                     </td>
-                    <td className="px-3 py-2 text-xs">
-                      {l.qualification}
-                      {l.experienceYears > 0 ? ` (${l.experienceYears} yrs)` : ''}
+                    <td className="px-3.5 py-3 text-xs font-medium text-[#151515]">
+                      {l.preferredRole || l.designation || '—'}
                     </td>
-                    <td className="px-3 py-2 text-xs text-[#5C6460]">{(l.skills ?? []).join(', ') || '—'}</td>
-                    <td className="px-3 py-2 text-xs">{l.location}</td>
-                    <td className="px-3 py-2 text-xs">
+                    <td className="px-3.5 py-3 text-xs">{l.qualification || '—'}</td>
+                    <td className="whitespace-nowrap px-3.5 py-3 text-xs text-[#151515]">
+                      {l.experienceYears ?? 0} yrs
+                    </td>
+                    <td className="px-3.5 py-3 text-xs text-[#5C6460]">
+                      <p>{(l.skills ?? []).join(', ') || '—'}</p>
+                      {(l.softSkills ?? []).length > 0 && (
+                        <p className="mt-0.5 text-[11px] text-[#5C6460]/80">Soft: {l.softSkills!.join(', ')}</p>
+                      )}
+                    </td>
+                    <td className="px-3.5 py-3 text-xs">{l.location}</td>
+                    <td className="px-3.5 py-3 text-xs">
                       <span className="uppercase">{l.source}</span>
                       {l.resumeName && <p className="max-w-[140px] truncate text-[11px] text-[#5C6460]" title={l.resumeName}>{l.resumeName}</p>}
                     </td>
-                    <td className="px-3 py-2 text-xs">
+                    <td className="px-3.5 py-3 text-xs">
                       {viewTab === 'deleted' ? (
                         <span className="whitespace-nowrap text-red-700">{formatDeletedDate(l.deletedAt)} IST</span>
                       ) : (
@@ -689,26 +911,28 @@ export function CandidateLeadsView() {
                         </span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap space-x-1.5 px-3 py-2 text-xs">
-                      {viewTab === 'deleted' ? (
-                        <>
-                          <button type="button" onClick={() => handleRestore(l)} className="rounded-lg border border-[#1E354D] px-2.5 py-1 font-medium text-[#1E354D] hover:bg-[#1E354D]/5">
-                            Restore
-                          </button>
-                          <button type="button" onClick={() => handlePermanentDelete(l)} className="rounded-lg bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700">
-                            Delete Permanently
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button type="button" onClick={() => handleToggle(l)} className="rounded-lg border border-[#E2E6E3] px-2.5 py-1 hover:border-[#1E354D]">
-                            {l.isActive ? 'Deactivate' : 'Activate'}
-                          </button>
-                          <button type="button" onClick={() => handleDelete(l)} className="rounded-lg border border-red-300 px-2.5 py-1 text-red-700 hover:bg-red-50">
-                            Delete
-                          </button>
-                        </>
-                      )}
+                    <td className="whitespace-nowrap px-3.5 py-3 text-xs">
+                      <div className="inline-flex items-center gap-2">
+                        {viewTab === 'deleted' ? (
+                          <>
+                            <button type="button" onClick={() => handleRestore(l)} className="rounded-lg border border-[#1E354D] px-3 py-1.5 font-medium text-[#1E354D] hover:bg-[#1E354D]/5">
+                              Restore
+                            </button>
+                            <button type="button" onClick={() => handlePermanentDelete(l)} className="rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-700">
+                              Delete Permanently
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" onClick={() => handleToggle(l)} className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 font-medium hover:border-[#1E354D] hover:bg-[#F7F8F6]">
+                              {l.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                            <button type="button" onClick={() => handleDelete(l)} className="rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-700 hover:bg-red-50">
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

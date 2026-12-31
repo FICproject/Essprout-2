@@ -401,7 +401,7 @@ export default function RegisterPage() {
                 autoCorrect="off"
                 spellCheck={false}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => setEmail(e.target.value.toLowerCase())}
                 placeholder="aarav@example.com"
                 className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
               />
@@ -430,7 +430,9 @@ export default function RegisterPage() {
               </p>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#151515]">Password (min 8 chars)</label>
+              <label className="block text-xs font-medium text-[#151515]">
+                Password (min 8 chars, include uppercase, number &amp; special character)
+              </label>
               <div className="relative mt-1">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -450,6 +452,11 @@ export default function RegisterPage() {
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              {password && !/(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/.test(password) && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  For a strong password, include an uppercase letter, a number, and a special character (e.g. @, #, $).
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-[#151515]">Confirm Password</label>
@@ -461,7 +468,12 @@ export default function RegisterPage() {
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full rounded-lg border border-[#E2E6E3] px-3 py-2 pr-10 text-sm focus:border-[#079B55] focus:outline-none"
+                  aria-invalid={Boolean(confirmPassword && password !== confirmPassword)}
+                  className={`w-full rounded-lg border px-3 py-2 pr-10 text-sm focus:outline-none ${
+                    confirmPassword && password !== confirmPassword
+                      ? 'border-red-500 focus:border-red-600'
+                      : 'border-[#E2E6E3] focus:border-[#079B55]'
+                  }`}
                 />
                 <button
                   type="button"
@@ -473,7 +485,9 @@ export default function RegisterPage() {
                 </button>
               </div>
               {confirmPassword && password !== confirmPassword && (
-                <p className="mt-1 text-[11px] text-red-600">Passwords do not match.</p>
+                <p className="mt-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700">
+                  Passwords do not match. Please enter the same password in both fields.
+                </p>
               )}
             </div>
             <div className="space-y-2 pt-1 text-xs text-[#5C6460]">

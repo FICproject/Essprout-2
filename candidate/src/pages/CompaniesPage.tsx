@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, MapPin, Search, Briefcase, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Building2, MapPin, Search, Briefcase, CheckCircle2, ArrowRight, X } from 'lucide-react';
 import { candidateApi, getStoredUser } from '../lib/api';
 import SiteHeader from '../components/SiteHeader';
 
@@ -32,6 +32,7 @@ export default function CompaniesPage() {
   const [q, setQ] = useState('');
   const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
+  const [locationSearch, setLocationSearch] = useState('');
   const [selectedIndustries, setSelectedIndustries] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -70,8 +71,37 @@ export default function CompaniesPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const availableLocations = useMemo(() => {
+    const base = ['Bengaluru', 'Delhi / NCR', 'Mumbai', 'Hyderabad', 'Chennai'];
+    const seen = new Set(base.map((l) => l.toLowerCase()));
+    seen.add('bangalore');
+    const extras: string[] = [];
+    for (const c of companies) {
+      const raw = (c.location || '').trim();
+      if (!raw) continue;
+      const lower = raw.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      extras.push(raw);
+    }
+    extras.sort((a, b) => a.localeCompare(b));
+    return [...base, ...extras];
+  }, [companies]);
+
+  const filteredLocationOptions = useMemo(() => {
+    const term = locationSearch.trim().toLowerCase();
+    if (!term) return availableLocations;
+    return availableLocations.filter((loc) => {
+      const lower = loc.toLowerCase();
+      if (lower.includes(term)) return true;
+      if (lower === 'bengaluru' && 'bangalore'.includes(term)) return true;
+      return false;
+    });
+  }, [availableLocations, locationSearch]);
+
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
+    const locTerm = locationSearch.trim().toLowerCase();
     return companies.filter((c) => {
       const nameLower = c.name.toLowerCase();
       const locationLower = c.location.toLowerCase();
@@ -88,7 +118,7 @@ export default function CompaniesPage() {
         selectedTypes.length === 0 ||
         selectedTypes.some((type) => typeLower === type.toLowerCase());
 
-      const matchesLocation =
+      const matchesSelectedLocations =
         selectedLocations.length === 0 ||
         selectedLocations.some((loc) => {
           const target = loc.toLowerCase();
@@ -107,13 +137,22 @@ export default function CompaniesPage() {
           return locationLower.includes(target);
         });
 
+      const matchesTypedLocation =
+        !locTerm ||
+        locationLower.includes(locTerm) ||
+        (locTerm.includes('bengaluru') && locationLower.includes('bangalore')) ||
+        (locTerm.includes('bangalore') && locationLower.includes('bengaluru'));
+
+      const matchesLocation =
+        selectedLocations.length > 0 ? matchesSelectedLocations : matchesTypedLocation;
+
       const matchesIndustry =
         selectedIndustries.length === 0 ||
         selectedIndustries.some((ind) => industryLower.includes(ind.toLowerCase()));
 
       return matchesText && matchesType && matchesLocation && matchesIndustry;
     });
-  }, [companies, q, selectedTypes, selectedLocations, selectedIndustries]);
+  }, [companies, q, selectedTypes, selectedLocations, locationSearch, selectedIndustries]);
 
   return (
     <div className="min-h-screen bg-[#F7F8F6] text-[#151515]">
@@ -147,6 +186,7 @@ export default function CompaniesPage() {
                   setQ('');
                   setSelectedTypes([]);
                   setSelectedLocations([]);
+                  setLocationSearch('');
                   setSelectedIndustries([]);
                 }}
                 className={`${mobileFiltersOpen ? 'inline-flex' : 'hidden'} shrink-0 text-xs font-semibold text-[#079B55] hover:underline lg:inline-flex`}
@@ -189,18 +229,43 @@ export default function CompaniesPage() {
 
               <div className="border-t border-[#E2E6E3] pt-4">
                 <label className="block text-xs font-bold text-[#151515]">Location</label>
-                <div className="mt-2.5 space-y-2 text-xs text-[#151515]">
-                  {['Bengaluru', 'Delhi / NCR', 'Mumbai', 'Hyderabad', 'Chennai'].map((loc) => (
-                    <label key={loc} className="flex cursor-pointer items-center gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={selectedLocations.includes(loc)}
-                        onChange={() => toggleFilter(setSelectedLocations, loc)}
-                        className="h-4 w-4 rounded border-[#CBD5E1] accent-[#079B55]"
-                      />
-                      <span>{loc}</span>
-                    </label>
-                  ))}
+                <div className="mt-2 flex items-center gap-2 rounded-lg border border-[#E2E6E3] px-2.5 py-1.5 focus-within:border-[#079B55]">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-[#5C6460]" />
+                  <input
+                    type="text"
+                    value={locationSearch}
+                    onChange={(e) => setLocationSearch(e.target.value)}
+                    placeholder="Search location (e.g., Dindigul)..."
+                    aria-label="Search location"
+                    className="w-full min-w-0 text-xs focus:outline-none"
+                  />
+                  {locationSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setLocationSearch('')}
+                      aria-label="Clear location search"
+                      className="shrink-0 text-[#5C6460] hover:text-[#151515]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2.5 max-h-44 space-y-2 overflow-y-auto pr-1 text-xs text-[#151515]">
+                  {filteredLocationOptions.length === 0 ? (
+                    <p className="text-[11px] text-[#5C6460]">No matching locations found.</p>
+                  ) : (
+                    filteredLocationOptions.map((loc) => (
+                      <label key={loc} className="flex cursor-pointer items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedLocations.includes(loc)}
+                          onChange={() => toggleFilter(setSelectedLocations, loc)}
+                          className="h-4 w-4 shrink-0 rounded border-[#CBD5E1] accent-[#079B55]"
+                        />
+                        <span className="truncate">{loc}</span>
+                      </label>
+                    ))
+                  )}
                 </div>
               </div>
 

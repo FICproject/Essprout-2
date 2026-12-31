@@ -242,6 +242,8 @@ export const LeadMatchingConfigModel = mongoose.model<ILeadMatchingConfig>(
 export interface ILeadExtractionRequirements {
   jobRole?: string;
   skills: string[];
+  softSkills?: string[];
+  experienceLevel?: 'any' | 'fresher' | 'experienced';
   industry?: string;
   minExperience?: number;
   maxExperience?: number;
@@ -307,6 +309,8 @@ const LeadExtractionRequestSchema = new Schema<ILeadExtractionRequest>(
     requirements: {
       jobRole: { type: String, trim: true },
       skills: [{ type: String, trim: true }],
+      softSkills: [{ type: String, trim: true }],
+      experienceLevel: { type: String, enum: ['any', 'fresher', 'experienced'], default: 'any' },
       industry: { type: String, trim: true },
       minExperience: { type: Number, min: 0 },
       maxExperience: { type: Number, min: 0 },

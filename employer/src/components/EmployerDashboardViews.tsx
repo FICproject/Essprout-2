@@ -145,23 +145,28 @@ export function EmployerDashboardView() {
                 </tr>
               </thead>
               <tbody>
-                {overview.branches.map((b: any) => (
-                  <tr key={b._id} className="border-b border-[#E2E6E3] last:border-0">
-                    <td className="px-3 py-2 font-semibold text-[#151515]">{b.name}</td>
-                    <td className="px-3 py-2 font-mono">{b.code}</td>
-                    <td className="px-3 py-2 text-[#5C6460]">{b.location}</td>
-                    <td className="px-3 py-2">
-                      {b.hrManager ? (
-                        <span>{b.hrManager.fullName} ({b.hrManager.email})</span>
-                      ) : (
-                        <span className="text-amber-700">Unassigned</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 font-medium">{b.totalVacancies ?? 0}</td>
-                    <td className="px-3 py-2 text-[#2C4364] font-medium">{b.publishedVacancies ?? 0}</td>
-                    <td className="px-3 py-2 font-medium">{b.totalApplications ?? 0}</td>
-                  </tr>
-                ))}
+                {overview.branches.map((b: any) => {
+                  const mgr =
+                    b.hrManager ||
+                    (b.hrManagerId && typeof b.hrManagerId === 'object' ? b.hrManagerId : null);
+                  return (
+                    <tr key={b._id} className="border-b border-[#E2E6E3] last:border-0">
+                      <td className="px-3 py-2 font-semibold text-[#151515]">{b.name}</td>
+                      <td className="px-3 py-2 font-mono">{b.code}</td>
+                      <td className="px-3 py-2 text-[#5C6460]">{b.location}</td>
+                      <td className="px-3 py-2">
+                        {mgr?.fullName ? (
+                          <span>{mgr.fullName} ({mgr.email})</span>
+                        ) : (
+                          <span className="text-amber-700">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-medium">{b.totalVacancies ?? b.vacanciesCount ?? 0}</td>
+                      <td className="px-3 py-2 text-[#2C4364] font-medium">{b.publishedVacancies ?? 0}</td>
+                      <td className="px-3 py-2 font-medium">{b.totalApplications ?? b.applicationsCount ?? 0}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -931,7 +936,7 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
                             value=""
                             className="cursor-not-allowed rounded-lg border border-[#E2E6E3] bg-[#F7F8F6] px-2 py-1 text-xs text-[#5C6460] opacity-70"
                           >
-                            <option value="">Select HR Manager...</option>
+                            <option value="" disabled hidden>Select HR Manager...</option>
                           </select>
                           <p className="mt-1 text-[10px] text-[#5C6460]">
                             HR Manager assignment is available only after Admin approval of this branch.
@@ -943,7 +948,7 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
                           onChange={(e) => handleAssignManager(b._id, e.target.value)}
                           className="rounded-lg border border-[#E2E6E3] px-2 py-1 text-xs"
                         >
-                          <option value="">Select HR Manager...</option>
+                          <option value="" disabled hidden>Select HR Manager...</option>
                           {hrManagers.map((m) => (
                             <option key={m._id} value={m._id}>
                               {m.fullName} ({m.email})

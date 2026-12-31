@@ -261,7 +261,44 @@ applicationsRouter.get(
         .populate('branchId', 'name code location')
         .sort({ createdAt: -1 })
         .lean();
-      res.json({ success: true, message: 'Company applications fetched', data: apps });
+
+      // Annotate candidates who are already selected/offered/joined for another role at this company
+      const selectedByCandidate = new Map<string, Array<{ appId: string; jobTitle: string; status: string }>>();
+      const allAppsByCandidate = new Map<string, number>();
+      const allCompanyApps = await ApplicationModel.find({ companyId: req.user.companyId })
+        .populate('jobId', 'title')
+        .select('candidateId jobId status')
+        .lean();
+      for (const row of allCompanyApps) {
+        const candId = String(row.candidateId);
+        allAppsByCandidate.set(candId, (allAppsByCandidate.get(candId) ?? 0) + 1);
+        if (['selected', 'offer_released', 'offer_accepted', 'joined'].includes(row.status)) {
+          const jobTitle =
+            row.jobId && typeof row.jobId === 'object' && 'title' in row.jobId
+              ? String((row.jobId as { title?: string }).title || 'Role')
+              : 'Role';
+          const list = selectedByCandidate.get(candId) ?? [];
+          list.push({ appId: String(row._id), jobTitle, status: row.status });
+          selectedByCandidate.set(candId, list);
+        }
+      }
+
+      const enriched = apps.map((a) => {
+        const candId =
+          a.candidateId && typeof a.candidateId === 'object' && '_id' in a.candidateId
+            ? String((a.candidateId as { _id: unknown })._id)
+            : String(a.candidateId);
+        const otherSelected = (selectedByCandidate.get(candId) ?? []).filter(
+          (entry) => entry.appId !== String(a._id)
+        );
+        return {
+          ...a,
+          totalApplicationsInCompany: allAppsByCandidate.get(candId) ?? 1,
+          otherSelectedRoles: otherSelected,
+        };
+      });
+
+      res.json({ success: true, message: 'Company applications fetched', data: enriched });
     } catch (err) {
       next(err);
     }
@@ -312,8 +349,39 @@ applicationsRouter.get(
 
       const candidateUserId = (app.candidateId as { _id?: unknown })?._id ?? app.candidateId;
       const profile = await CandidateProfile.findOne({ userId: candidateUserId }).lean();
-      const resumeKey = app.resumeKey || profile?.resumeS3Key;
-      const resumeSignedUrl = resumeKey ? createSignedObjectUrl(resumeKey, 'GET', 300) : null;
+      const rawResumeKey = (app.resumeKey || profile?.resumeS3Key || '').trim();
+      const resumeFileName =
+        app.resumeFileName ||
+        (profile as { resumeFileName?: string } | null)?.resumeFileName ||
+        (rawResumeKey && !rawResumeKey.startsWith('data:')
+          ? rawResumeKey.split('/').pop() || 'resume.pdf'
+          : 'resume.pdf');
+
+      let resumeSignedUrl: {
+        key: string;
+        url: string;
+        inlineUrl: string;
+        fileName: string;
+        provider: string;
+      } | null = null;
+      if (rawResumeKey) {
+        if (/^(https?:\/\/|data:|blob:)/i.test(rawResumeKey)) {
+          resumeSignedUrl = {
+            key: rawResumeKey,
+            url: rawResumeKey,
+            inlineUrl: rawResumeKey,
+            fileName: resumeFileName,
+            provider: 'direct',
+          };
+        } else {
+          const signed = createSignedObjectUrl(rawResumeKey, 'GET', 600);
+          resumeSignedUrl = {
+            ...signed,
+            inlineUrl: signed.url.includes('?') ? `${signed.url}&inline=1` : `${signed.url}?inline=1`,
+            fileName: resumeFileName,
+          };
+        }
+      }
 
       res.json({
         success: true,
@@ -384,6 +452,30 @@ applicationsRouter.patch(
         }
         res.json({ success: true, message: `Application is already ${parsed.status}`, data: app });
         return;
+      }
+
+      if (parsed.status === 'selected') {
+        const duplicateSelected = await ApplicationModel.findOne({
+          _id: { $ne: app._id },
+          companyId: app.companyId,
+          candidateId: app.candidateId,
+          status: { $in: ['selected', 'offer_released', 'offer_accepted', 'joined'] },
+        })
+          .populate('jobId', 'title')
+          .lean();
+        if (duplicateSelected) {
+          const existingTitle =
+            duplicateSelected.jobId &&
+            typeof duplicateSelected.jobId === 'object' &&
+            'title' in duplicateSelected.jobId
+              ? String((duplicateSelected.jobId as { title?: string }).title || 'another role')
+              : 'another role';
+          res.status(409).json({
+            success: false,
+            message: `This candidate is already ${duplicateSelected.status.replace(/_/g, ' ')} for "${existingTitle}" in your company. Reject or close that selection first to avoid duplicate selection.`,
+          });
+          return;
+        }
       }
 
       app.status = parsed.status;

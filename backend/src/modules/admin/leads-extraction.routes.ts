@@ -24,20 +24,53 @@ function getUserCompanyId(req: AuthenticatedRequest): string | undefined {
   return (req.user as { companyId?: string } | undefined)?.companyId;
 }
 
+function getEffectiveLeadCredits(sub: {
+  credits?: {
+    leadTotal?: number;
+    leadUsed?: number;
+    candidateViewTotal?: number;
+    candidateViewUsed?: number;
+  };
+}) {
+  const hasLeadBucket = Number(sub.credits?.leadTotal ?? 0) > 0;
+  const purchased = hasLeadBucket
+    ? Number(sub.credits?.leadTotal ?? 0)
+    : Number(sub.credits?.candidateViewTotal ?? 0);
+  const used = hasLeadBucket
+    ? Number(sub.credits?.leadUsed ?? 0)
+    : Number(sub.credits?.candidateViewUsed ?? 0);
+  const remaining = Math.max(0, purchased - used);
+  return { hasLeadBucket, purchased, used, remaining };
+}
+
 async function getActiveLeadSubscription(companyId?: string, userId?: string) {
   const now = new Date();
-  const query: Record<string, unknown> = {
+  const baseQuery: Record<string, unknown> = {
     status: 'active',
     paymentStatus: 'paid',
     endsAt: { $gte: now },
   };
   if (companyId) {
-    query.companyId = companyId;
+    baseQuery.companyId = companyId;
   } else if (userId) {
-    query.userId = userId;
+    baseQuery.userId = userId;
   }
-  const sub = await Subscription.findOne(query).sort({ endsAt: -1 });
-  return sub;
+  const eligible = await Subscription.find({
+    ...baseQuery,
+    $or: [
+      { 'credits.leadTotal': { $gt: 0 } },
+      { 'credits.candidateViewTotal': { $gt: 0 } },
+      { 'planSnapshot.category': { $in: ['candidate_access', 'combo'] } },
+    ],
+  }).sort({ endsAt: -1 });
+  if (eligible.length > 0) {
+    // Prefer subscription with highest remaining credits
+    eligible.sort(
+      (a, b) => getEffectiveLeadCredits(b).remaining - getEffectiveLeadCredits(a).remaining
+    );
+    return eligible[0];
+  }
+  return null;
 }
 
 leadsExtractionRouter.get('/usage', async (req: AuthenticatedRequest, res, next) => {
@@ -61,9 +94,8 @@ leadsExtractionRouter.get('/usage', async (req: AuthenticatedRequest, res, next)
       return;
     }
 
-    const purchasedLeads = Number(sub.credits?.leadTotal ?? 0);
-    const usedLeads = Number(sub.credits?.leadUsed ?? 0);
-    const remainingLeads = Math.max(0, purchasedLeads - usedLeads);
+    const { purchased: purchasedLeads, used: usedLeads, remaining: remainingLeads } =
+      getEffectiveLeadCredits(sub);
 
     let canExtract = remainingLeads > 0;
     if (String(req.user?.role) === 'hr_employee' && companyId) {
@@ -460,6 +492,8 @@ leadsExtractionRouter.patch('/config', async (req: AuthenticatedRequest, res, ne
 const extractionRequestSchema = z.object({
   jobRole: z.string().trim().optional(),
   skills: z.array(z.string().trim()).default([]),
+  softSkills: z.array(z.string().trim()).default([]),
+  experienceLevel: z.enum(['any', 'fresher', 'experienced']).default('any'),
   industry: z.string().trim().optional(),
   minExperience: z.number().min(0).optional(),
   maxExperience: z.number().min(0).optional(),
@@ -478,6 +512,8 @@ leadsExtractionRouter.post('/requests', async (req: AuthenticatedRequest, res, n
     const hasCriterion = Boolean(
       parsed.jobRole ||
         parsed.skills.length > 0 ||
+        parsed.softSkills.length > 0 ||
+        parsed.experienceLevel !== 'any' ||
         parsed.industry ||
         parsed.location ||
         parsed.education ||
@@ -498,6 +534,15 @@ leadsExtractionRouter.post('/requests', async (req: AuthenticatedRequest, res, n
       res.status(403).json({
         success: false,
         message: 'An active eligible Lead Access / Candidate Access plan is required to submit lead extraction requests.',
+      });
+      return;
+    }
+
+    const creditsInfo = getEffectiveLeadCredits(sub);
+    if (creditsInfo.purchased > 0 && parsed.leadsRequired && parsed.leadsRequired > creditsInfo.remaining) {
+      res.status(400).json({
+        success: false,
+        message: `Requested leads (${parsed.leadsRequired}) exceeds your remaining subscribed limit (${creditsInfo.remaining}). Please enter ${creditsInfo.remaining} or fewer.`,
       });
       return;
     }
@@ -646,9 +691,12 @@ leadsExtractionRouter.get('/requests/:id', async (req: AuthenticatedRequest, res
     }
 
     const sub = admin ? null : await getActiveLeadSubscription(companyId, req.user?.id);
-    const purchasedLeads = Number(sub?.credits?.leadTotal ?? 0);
-    const usedLeads = Number(sub?.credits?.leadUsed ?? 0);
-    const remainingLeads = Math.max(0, purchasedLeads - usedLeads);
+    const creditsInfo = sub
+      ? getEffectiveLeadCredits(sub)
+      : { hasLeadBucket: true, purchased: 0, used: 0, remaining: 0 };
+    const purchasedLeads = creditsInfo.purchased;
+    const usedLeads = creditsInfo.used;
+    const remainingLeads = creditsInfo.remaining;
     const quotaExhausted = !admin && purchasedLeads > 0 && remainingLeads === 0;
 
     // Hide results from employer if awaiting admin review
@@ -664,7 +712,7 @@ leadsExtractionRouter.get('/requests/:id', async (req: AuthenticatedRequest, res
         ? []
         : await CandidateLeadModel.find({ _id: { $in: allLeadIds } })
             .select(
-              'fullName email phone alternativePhone qualification specialization skills experienceYears designation preferredRole preferredIndustry employmentType location preferredLocation category source accessedByCompanies'
+              'fullName email phone alternativePhone qualification specialization skills softSkills experienceYears designation preferredRole preferredIndustry employmentType location preferredLocation category source accessedByCompanies'
             )
             .lean();
 
@@ -783,12 +831,13 @@ leadsExtractionRouter.post('/requests/:id/reveal', async (req: AuthenticatedRequ
       return;
     }
 
-    const purchasedLeads = Number(sub.credits?.leadTotal ?? 0);
+    const creditsInfo = getEffectiveLeadCredits(sub);
+    const purchasedLeads = creditsInfo.purchased;
     const alreadyViewed = lead.accessedByCompanies.some((e) => String(e.companyId) === companyId);
 
     if (alreadyViewed) {
-      const usedLeads = Number(sub.credits?.leadUsed ?? 0);
-      const remainingLeads = Math.max(0, purchasedLeads - usedLeads);
+      const usedLeads = creditsInfo.used;
+      const remainingLeads = creditsInfo.remaining;
       res.json({
         success: true,
         message: 'Lead already unlocked (no additional credit used).',
@@ -807,13 +856,16 @@ leadsExtractionRouter.post('/requests/:id/reveal', async (req: AuthenticatedRequ
       return;
     }
 
+    const usedField = creditsInfo.hasLeadBucket ? 'credits.leadUsed' : 'credits.candidateViewUsed';
+    const totalField = creditsInfo.hasLeadBucket ? 'credits.leadTotal' : 'credits.candidateViewTotal';
+
     // Atomic conditional increment to prevent concurrent requests exceeding quota
     const updatedSub = await Subscription.findOneAndUpdate(
       {
         _id: sub._id,
-        $expr: { $lt: ['$credits.leadUsed', '$credits.leadTotal'] },
+        $expr: { $lt: [`$${usedField}`, `$${totalField}`] },
       },
-      { $inc: { 'credits.leadUsed': 1 } },
+      { $inc: { [usedField]: 1 } },
       { new: true }
     );
 
@@ -838,8 +890,9 @@ leadsExtractionRouter.post('/requests/:id/reveal', async (req: AuthenticatedRequ
       { $push: { accessedByCompanies: { companyId, accessedAt: new Date() } } }
     );
 
-    const usedAfter = Number(updatedSub.credits?.leadUsed ?? 0);
-    const remainingAfter = Math.max(0, purchasedLeads - usedAfter);
+    const updatedInfo = getEffectiveLeadCredits(updatedSub);
+    const usedAfter = updatedInfo.used;
+    const remainingAfter = updatedInfo.remaining;
 
     await LeadExtractionHistoryModel.create({
       employerId: updatedSub.userId,

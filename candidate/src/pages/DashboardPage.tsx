@@ -1,6 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronUp, LogOut, Menu, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Bell,
+  Bookmark,
+  Briefcase,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
+  Download,
+  FileText,
+  LifeBuoy,
+  LogOut,
+  Menu,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from 'lucide-react';
 import { formatDate, formatDateTimeIST, formatINR } from '@essprout/utils';
 import { candidateApi, clearSession, getStoredUser } from '../lib/api';
 import { openRazorpayCheckout } from '../lib/razorpay';
@@ -20,6 +41,63 @@ function parseIndianNumberInput(formatted: string): number | undefined {
   return Number.isFinite(num) ? num : undefined;
 }
 
+function sanitizeIntegerInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  const axiosErr = err as {
+    response?: {
+      data?: {
+        message?: string;
+        errors?: Record<string, string[] | undefined>;
+      };
+    };
+    message?: string;
+  };
+  const fieldErrors = axiosErr?.response?.data?.errors;
+  if (fieldErrors && typeof fieldErrors === 'object') {
+    const entries = Object.entries(fieldErrors).filter(
+      ([, msgs]) => Array.isArray(msgs) && msgs.length > 0
+    );
+    if (entries.length > 0) {
+      const labelMap: Record<string, string> = {
+        experienceYears: 'Years of Experience',
+        expectedSalaryINR: 'Expected CTC',
+        noticePeriodDays: 'Notice Period',
+        headline: 'Headline',
+        qualification: 'Qualification',
+        currentCity: 'Current City',
+        certifications: 'Certifications',
+        education: 'Education',
+        experience: 'Work Experience',
+      };
+      return entries
+        .map(([field, msgs]) => `${labelMap[field] || field}: ${msgs!.join(', ')}`)
+        .join(' • ');
+    }
+  }
+  return axiosErr?.response?.data?.message || axiosErr?.message || fallback;
+}
+
+interface ActiveSubscriptionInfo {
+  _id?: string;
+  planCode?: string;
+  planName?: string;
+  status?: string;
+  paymentStatus?: string;
+  amountINR?: number;
+  billingCycle?: string;
+  startsAt?: string;
+  endsAt?: string;
+  invoiceNumber?: string;
+  razorpayPaymentId?: string;
+}
+
+type StatusBanner = { text: string; tone: 'success' | 'error' };
+
 interface CandidateProfileData {
   headline?: string;
   skills: string[];
@@ -30,13 +108,14 @@ interface CandidateProfileData {
   expectedSalaryINR?: number;
   noticePeriodDays?: number;
   languages?: string[];
-  certifications?: Array<{ name: string; issuer?: string; year?: number }>;
+  certifications?: Array<{ name: string; issuer?: string; year?: number; fileName?: string }>;
   education?: Array<{ degree: string; institution: string; endYear?: number }>;
-  experience?: Array<{ title: string; company: string; startDate: string; isCurrent?: boolean }>;
+  experience?: Array<{ title: string; company: string; startDate: string; isCurrent?: boolean; fileName?: string }>;
   resumeS3Key?: string;
   resumes?: Array<{ version: number; fileName: string; s3Key: string; uploadedAt: string }>;
   freeTrialEndsAt?: string;
   isPremium: boolean;
+  activeSubscription?: ActiveSubscriptionInfo | null;
   completeness?: { percentage: number; missingFields: string[] };
   privacySettings?: {
     profileVisibility: 'public' | 'employers_only' | 'private';
@@ -131,16 +210,17 @@ export default function DashboardPage() {
   const [privacyRequests, setPrivacyRequests] = useState<Array<{ _id: string; requestType: string; status: string; createdAt: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<StatusBanner | null>(null);
+  const [resumeBusy, setResumeBusy] = useState(false);
 
   const [headline, setHeadline] = useState('');
   const [skillsText, setSkillsText] = useState('');
-  const [experienceYears, setExperienceYears] = useState(0);
+  const [experienceYearsText, setExperienceYearsText] = useState('0');
   const [qualification, setQualification] = useState('');
   const [currentCity, setCurrentCity] = useState('');
   const [preferredText, setPreferredText] = useState('');
   const [expectedSalaryText, setExpectedSalaryText] = useState('');
-  const [noticePeriodDays, setNoticePeriodDays] = useState<number>(0);
+  const [noticePeriodText, setNoticePeriodText] = useState('0');
   const [languagesText, setLanguagesText] = useState('');
   const [certName, setCertName] = useState('');
   const [isEditingProfile, setIsEditingProfile] = useState(true);
@@ -189,16 +269,20 @@ export default function DashboardPage() {
         setProfile(p);
         setHeadline(p.headline || '');
         setSkillsText((p.skills || []).join(', '));
-        setExperienceYears(p.experienceYears || 0);
+        setExperienceYearsText(String(p.experienceYears ?? 0));
         setQualification(p.qualification || '');
         setCurrentCity(p.currentCity || '');
         setPreferredText((p.preferredLocations || []).join(', '));
         setExpectedSalaryText(
           p.expectedSalaryINR ? Number(p.expectedSalaryINR).toLocaleString('en-IN') : ''
         );
-        setNoticePeriodDays(p.noticePeriodDays ?? 0);
+        setNoticePeriodText(String(p.noticePeriodDays ?? 0));
         setLanguagesText((p.languages || []).join(', '));
-        setCertifications(p.certifications || []);
+        setCertifications(
+          Array.isArray(p.certifications)
+            ? p.certifications.filter((c) => c && (c.name || c.issuer || c.fileName))
+            : []
+        );
         setEducation(p.education || []);
         setExperience(p.experience || []);
         if (p.privacySettings) setPrivacy(p.privacySettings);
@@ -258,10 +342,47 @@ export default function DashboardPage() {
     e.preventDefault();
     setSaveMsg(null);
 
+    const parsedExpYears = experienceYearsText === '' ? 0 : Number(experienceYearsText);
+    if (!Number.isFinite(parsedExpYears) || parsedExpYears < 0 || parsedExpYears > 60) {
+      setSaveMsg({
+        text: 'Years of Experience must be between 0 and 60.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    const parsedNoticeDays = noticePeriodText === '' ? 0 : Number(noticePeriodText);
+    if (!Number.isFinite(parsedNoticeDays) || parsedNoticeDays < 0 || parsedNoticeDays > 180) {
+      setSaveMsg({
+        text: 'Notice Period must be between 0 and 180 days.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    if ((eduDegree.trim() && !eduInst.trim()) || (!eduDegree.trim() && eduInst.trim())) {
+      setSaveMsg({
+        text: 'Please fill both Degree and Institution before saving Education.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    if ((expTitle.trim() && !expCompany.trim()) || (!expTitle.trim() && expCompany.trim())) {
+      setSaveMsg({
+        text: 'Please fill both Role Title and Company before saving Work Experience.',
+        tone: 'error',
+      });
+      return;
+    }
+
     const nextEducation =
       eduDegree.trim() && eduInst.trim()
         ? [...education, { degree: eduDegree.trim(), institution: eduInst.trim() }]
         : education;
+
+    const resolvedQualification =
+      qualification.trim() || (eduDegree.trim() ? eduDegree.trim() : '');
 
     const nextExperience =
       expTitle.trim() && expCompany.trim()
@@ -276,35 +397,40 @@ export default function DashboardPage() {
           ]
         : experience;
 
-    const nextCertifications =
-      certName.trim() && certIssuer.trim()
-        ? [
-            ...certifications,
-            {
-              name: certName.trim(),
-              issuer: certIssuer.trim(),
-              fileName: certFile || undefined,
-            },
-          ]
-        : certifications;
+    const nextCertifications = certName.trim()
+      ? [
+          ...certifications,
+          {
+            name: certName.trim(),
+            issuer: certIssuer.trim() || undefined,
+            fileName: certFile || undefined,
+          },
+        ]
+      : certifications;
 
     try {
       const { data } = await candidateApi.put('/candidates/me', {
         headline,
         skills: skillsText.split(',').map((s) => s.trim()).filter(Boolean),
-        experienceYears: Number(experienceYears),
-        qualification,
+        experienceYears: parsedExpYears,
+        qualification: resolvedQualification,
         currentCity,
         preferredLocations: preferredText.split(',').map((s) => s.trim()).filter(Boolean),
         expectedSalaryINR: parseIndianNumberInput(expectedSalaryText),
-        noticePeriodDays: Number(noticePeriodDays),
+        noticePeriodDays: parsedNoticeDays,
         languages: languagesText.split(',').map((s) => s.trim()).filter(Boolean),
         certifications: nextCertifications,
         education: nextEducation,
         experience: nextExperience,
       });
       if (data.success) {
-        setProfile(data.data);
+        setProfile((prev) => ({
+          ...data.data,
+          activeSubscription: data.data?.activeSubscription ?? prev?.activeSubscription,
+        }));
+        setQualification(resolvedQualification);
+        setExperienceYearsText(String(parsedExpYears));
+        setNoticePeriodText(String(parsedNoticeDays));
         setEducation(data.data?.education || nextEducation);
         setExperience(data.data?.experience || nextExperience);
         setCertifications(data.data?.certifications || nextCertifications);
@@ -316,38 +442,95 @@ export default function DashboardPage() {
         setCertName('');
         setCertIssuer('');
         setCertFile('');
-        setSaveMsg('Profile updated successfully.');
+        setSaveMsg({ text: 'Profile updated successfully.', tone: 'success' });
         setIsEditingProfile(false);
       }
-    } catch {
-      setSaveMsg('Could not update profile.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not update profile. Please review your details.'),
+        tone: 'error',
+      });
     }
   }
 
-  async function handleResumeUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleResumeUpload(
+    e: React.ChangeEvent<HTMLInputElement>,
+    replacePrevious = false
+  ) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setSaveMsg('Generating secure S3 upload URL...');
+
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setSaveMsg({ text: 'File size must not exceed 5 MB.', tone: 'error' });
+      return;
+    }
+
+    const mimeType =
+      file.type ||
+      (file.name.toLowerCase().endsWith('.docx')
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : file.name.toLowerCase().endsWith('.doc')
+        ? 'application/msword'
+        : 'application/pdf');
+
+    setResumeBusy(true);
+    setSaveMsg({ text: 'Uploading resume securely...', tone: 'success' });
     try {
       const { data } = await candidateApi.post('/storage/signed-upload', {
         category: 'resume',
         fileName: file.name,
-        mimeType: file.type || 'application/pdf',
+        mimeType,
         sizeBytes: file.size || 1024,
       });
       const key = data?.data?.key;
-      if (key) {
-        const res = await candidateApi.post('/candidates/me/resumes', {
-          s3Key: key,
-          fileName: file.name,
-          mimeType: file.type || 'application/pdf',
-          sizeBytes: file.size || 1024,
-        });
-        setProfile(res.data?.data);
-        setSaveMsg(`Resume "${file.name}" saved to version history.`);
+      const uploadUrl = data?.data?.url;
+      if (!key || !uploadUrl) {
+        throw new Error('Missing upload URL from server');
       }
-    } catch {
-      setSaveMsg('Failed to upload resume (max 5 MB PDF/DOC/DOCX).');
+
+      const uploadRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      });
+      if (!uploadRes.ok) {
+        const errText = await uploadRes.text().catch(() => '');
+        let parsedMsg = 'Failed to upload resume bytes to storage.';
+        try {
+          const parsed = JSON.parse(errText);
+          if (parsed?.message) parsedMsg = parsed.message;
+        } catch {
+          // keep default message
+        }
+        throw new Error(parsedMsg);
+      }
+
+      const res = await candidateApi.post('/candidates/me/resumes', {
+        s3Key: key,
+        fileName: file.name,
+        mimeType,
+        sizeBytes: file.size || 1024,
+        replacePrevious,
+      });
+      setProfile((prev) => ({
+        ...res.data?.data,
+        activeSubscription: res.data?.data?.activeSubscription ?? prev?.activeSubscription,
+      }));
+      setSaveMsg({
+        text: replacePrevious
+          ? `Resume replaced with "${file.name}".`
+          : `Resume "${file.name}" uploaded successfully.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Failed to upload resume (max 5 MB PDF/DOC/DOCX).'),
+        tone: 'error',
+      });
+    } finally {
+      setResumeBusy(false);
     }
   }
 
@@ -356,9 +539,12 @@ export default function DashboardPage() {
     setSaveMsg(null);
     try {
       await candidateApi.put('/candidates/me/privacy', privacy);
-      setSaveMsg('Privacy & consent preferences saved.');
-    } catch {
-      setSaveMsg('Failed to update privacy settings.');
+      setSaveMsg({ text: 'Privacy & consent preferences saved.', tone: 'success' });
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Failed to update privacy settings.'),
+        tone: 'error',
+      });
     }
   }
 
@@ -367,10 +553,13 @@ export default function DashboardPage() {
     try {
       await candidateApi.post('/candidates/me/support-tickets', ticketForm);
       setTicketForm({ subject: '', category: 'profile', message: '' });
-      setSaveMsg('Support ticket submitted.');
+      setSaveMsg({ text: 'Support ticket submitted.', tone: 'success' });
       loadAll();
-    } catch {
-      setSaveMsg('Could not submit support ticket.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not submit support ticket.'),
+        tone: 'error',
+      });
     }
   }
 
@@ -379,10 +568,13 @@ export default function DashboardPage() {
     try {
       await candidateApi.post('/candidates/me/privacy-requests', prForm);
       setPrForm({ requestType: 'data_access', details: '' });
-      setSaveMsg('Privacy request submitted.');
+      setSaveMsg({ text: 'Privacy request submitted.', tone: 'success' });
       loadAll();
-    } catch {
-      setSaveMsg('Could not submit privacy request.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not submit privacy request.'),
+        tone: 'error',
+      });
     }
   }
 
@@ -390,45 +582,92 @@ export default function DashboardPage() {
     setSaveMsg(null);
     try {
       await candidateApi.patch(`/offers/${offerId}/respond`, { decision });
-      setSaveMsg(`Offer ${decision}.`);
+      setSaveMsg({ text: `Offer ${decision}.`, tone: 'success' });
       loadAll();
-    } catch {
-      setSaveMsg('Could not update offer response.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not update offer response.'),
+        tone: 'error',
+      });
     }
   }
 
-  async function handleDownloadResume(version: number) {
+  async function handleDownloadResume(version: number, fallbackFileName?: string) {
+    setResumeBusy(true);
     try {
       const { data } = await candidateApi.get(`/candidates/me/resumes/${version}/download`);
-      if (data?.data?.url) {
-        window.open(data.data.url, '_blank', 'noopener,noreferrer');
+      const signedUrl = data?.data?.url;
+      const downloadName = data?.data?.fileName || fallbackFileName || `resume-v${version}.pdf`;
+      if (!signedUrl) {
+        throw new Error('Could not generate resume download URL.');
       }
-    } catch {
-      setSaveMsg('Could not generate resume download URL.');
+
+      const fileRes = await fetch(signedUrl);
+      const contentType = fileRes.headers.get('content-type') || '';
+      if (!fileRes.ok) {
+        let errMessage = 'Resume file is not available in storage. Please re-upload your resume.';
+        if (contentType.includes('application/json')) {
+          const payload = await fileRes.json().catch(() => null);
+          if (payload?.message) errMessage = payload.message;
+        }
+        throw new Error(errMessage);
+      }
+      if (contentType.includes('text/html')) {
+        throw new Error('Resume file is unavailable right now. Please re-upload your resume.');
+      }
+
+      const blob = await fileRes.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = downloadName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not download resume. Please re-upload and try again.'),
+        tone: 'error',
+      });
+    } finally {
+      setResumeBusy(false);
     }
   }
 
   useEffect(() => {
     if (!saveMsg) return;
-    const t = setTimeout(() => setSaveMsg(null), 5000);
+    const t = setTimeout(() => setSaveMsg(null), 6000);
     return () => clearTimeout(t);
   }, [saveMsg]);
 
-  async function handleDeleteResume(version: number) {
+  async function handleDeleteResume(version: number, scope?: 'all') {
+    setResumeBusy(true);
     try {
-      await candidateApi.delete(`/candidates/me/resumes/${version}`);
-      setSaveMsg('Resume removed.');
-      loadAll();
-    } catch {
-      setProfile((prev) =>
-        prev
-          ? {
-              ...prev,
-              resumes: prev.resumes?.filter((r) => r.version !== version) ?? [],
-            }
-          : prev
-      );
-      setSaveMsg('Resume removed.');
+      const endpoint =
+        scope === 'all'
+          ? '/candidates/me/resumes/all?scope=all'
+          : `/candidates/me/resumes/${version}`;
+      const res = await candidateApi.delete(endpoint);
+      if (res.data?.data) {
+        setProfile((prev) => ({
+          ...res.data.data,
+          activeSubscription: res.data.data?.activeSubscription ?? prev?.activeSubscription,
+        }));
+      } else {
+        await loadAll();
+      }
+      setSaveMsg({
+        text: scope === 'all' ? 'All resumes removed.' : 'Resume removed.',
+        tone: 'success',
+      });
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not delete resume. Please try again.'),
+        tone: 'error',
+      });
+    } finally {
+      setResumeBusy(false);
     }
   }
 
@@ -436,10 +675,13 @@ export default function DashboardPage() {
     setSaveMsg(null);
     try {
       await candidateApi.patch(`/applications/${applicationId}/withdraw`);
-      setSaveMsg('Application withdrawn.');
+      setSaveMsg({ text: 'Application withdrawn.', tone: 'success' });
       loadAll();
-    } catch {
-      setSaveMsg('Application cannot be withdrawn at this stage.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Application cannot be withdrawn at this stage.'),
+        tone: 'error',
+      });
     }
   }
 
@@ -450,23 +692,29 @@ export default function DashboardPage() {
       .catch(() => setCandidatePlans([]));
   }, []);
 
-  async function handleUpgradePlan(plan: { code: string; name: string; priceMonthlyINR: number; totalPriceINR?: number; validityDays?: number }) {
+  async function handleUpgradePlan(plan: { _id?: string; code: string; name: string; priceMonthlyINR: number; totalPriceINR?: number; validityDays?: number }) {
     const amount = Number(plan.totalPriceINR ?? plan.priceMonthlyINR ?? 299);
     try {
       const { data: cfgRes } = await candidateApi.get('/payments/razorpay/config');
       const keyId = cfgRes?.data?.keyId;
       if (!cfgRes?.data?.configured || !keyId) {
-        setSaveMsg('Razorpay is not configured yet in backend/.env.');
+        setSaveMsg({ text: 'Razorpay is not configured yet in backend/.env.', tone: 'error' });
         return;
       }
       const { data: orderRes } = await candidateApi.post('/payments/razorpay/order', {
         amountINR: amount,
+        purpose: 'candidate_premium',
+        planId: plan._id,
+        planCode: plan.code,
+        planName: plan.name,
+        billingCycle: 'monthly',
+        validityDays: plan.validityDays ?? 30,
         receipt: `cand_upg_${Date.now()}`.slice(0, 40),
-        notes: { planCode: plan.code },
+        notes: { planCode: plan.code, planName: plan.name },
       });
       const rzpOrder = orderRes?.data;
       if (!rzpOrder?.id) {
-        setSaveMsg('Could not initiate payment order.');
+        setSaveMsg({ text: 'Could not initiate payment order.', tone: 'error' });
         return;
       }
       await openRazorpayCheckout({
@@ -476,18 +724,31 @@ export default function DashboardPage() {
         description: `${plan.name} (${plan.validityDays ?? 30} Days)`,
         prefill: { name: user?.fullName, email: user?.email },
         onSuccess: async (resp) => {
-          await candidateApi.post('/payments/verify', {
-            razorpayOrderId: resp.razorpay_order_id,
-            razorpayPaymentId: resp.razorpay_payment_id,
-            razorpaySignature: resp.razorpay_signature,
-          });
-          setSaveMsg(`Payment successful! Upgraded to ${plan.name}.`);
-          loadAll();
+          try {
+            await candidateApi.post('/payments/verify', {
+              razorpayOrderId: resp.razorpay_order_id,
+              razorpayPaymentId: resp.razorpay_payment_id,
+              razorpaySignature: resp.razorpay_signature,
+            });
+            setSaveMsg({
+              text: `Payment successful! Upgraded to ${plan.name}.`,
+              tone: 'success',
+            });
+            loadAll();
+          } catch (verifyErr) {
+            setSaveMsg({
+              text: extractApiErrorMessage(verifyErr, 'Payment verification failed. Please contact support.'),
+              tone: 'error',
+            });
+          }
         },
-        onDismiss: () => setSaveMsg('Payment cancelled.'),
+        onDismiss: () => setSaveMsg({ text: 'Payment cancelled.', tone: 'error' }),
       });
-    } catch {
-      setSaveMsg('Could not initiate payment.');
+    } catch (err) {
+      setSaveMsg({
+        text: extractApiErrorMessage(err, 'Could not initiate payment.'),
+        tone: 'error',
+      });
     }
   }
 
@@ -504,54 +765,107 @@ export default function DashboardPage() {
   const completionPct = profile?.completeness?.percentage ?? 0;
   const missingFields = profile?.completeness?.missingFields ?? [];
 
+  const unreadNotifications = notifications.filter((n) => !n.isRead).length;
+
   const tabs = [
-    { key: 'profile', label: 'Profile & Resume' },
-    { key: 'recommended', label: `Recommended (${recommendedJobs.length})` },
-    { key: 'applications', label: `Applications (${applications.length})` },
-    { key: 'saved', label: `Saved (${savedJobs.length})` },
-    { key: 'interviews', label: `Interviews (${interviews.length})` },
-    { key: 'plans', label: 'Subscription Plans' },
-    { key: 'notifications', label: `Notifications (${notifications.filter((n) => !n.isRead).length})` },
-    { key: 'support', label: 'Support' },
-    { key: 'privacy', label: 'Privacy & Consent' },
+    { key: 'profile', label: 'Profile & Resume', icon: User },
+    { key: 'recommended', label: 'Recommended', count: recommendedJobs.length, icon: Sparkles },
+    { key: 'applications', label: 'Applications', count: applications.length, icon: Briefcase },
+    { key: 'saved', label: 'Saved Jobs', count: savedJobs.length, icon: Bookmark },
+    { key: 'interviews', label: 'Interviews', count: interviews.length, icon: Calendar },
+    { key: 'plans', label: 'Subscription Plans', icon: CreditCard },
+    { key: 'notifications', label: 'Notifications', count: unreadNotifications, highlightCount: unreadNotifications > 0, icon: Bell },
+    { key: 'support', label: 'Support', icon: LifeBuoy },
+    { key: 'privacy', label: 'Privacy & Consent', icon: ShieldCheck },
   ] as const;
+
+  const userInitial = (user?.fullName || 'C').trim().charAt(0).toUpperCase();
 
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-[#F7F8F6] text-[#151515]">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#E2E6E3] bg-white p-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#E2E6E3] bg-white px-4 py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex">
         <div>
-          <div className="flex justify-center px-2 pb-6">
+          <Link
+            to="/"
+            className="mb-5 flex items-center gap-3 rounded-xl border border-[#E2E6E3]/80 bg-[#F7F8F6]/70 px-3 py-2.5 transition hover:border-[#079B55]/40"
+          >
             <img
               src="/essprout-logo.jpg"
-              alt="Essprout Technologies Pvt Ltd"
-              className="h-24 w-auto object-contain"
+              alt="ESSPROUT"
+              className="h-9 w-9 shrink-0 rounded-lg border border-[#E2E6E3] bg-white object-contain p-0.5"
             />
-          </div>
+            <div className="min-w-0">
+              <p className="truncate font-serif text-base font-bold leading-tight text-[#151515]">
+                ESSPROUT
+              </p>
+              <p className="truncate text-[11px] font-medium text-[#056B3C]">
+                Candidate Portal
+              </p>
+            </div>
+          </Link>
+
+          <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-wider text-[#5C6460]/80">
+            Menu
+          </p>
           <nav className="space-y-1">
-            {tabs.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${
-                  tab === t.key
-                    ? 'bg-[#056B3C] text-white'
-                    : 'text-[#151515] hover:bg-[#F7F8F6] hover:text-[#056B3C]'
-                }`}
-              >
-                <span>{t.label}</span>
-              </button>
-            ))}
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const isActive = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTab(t.key)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${
+                    isActive
+                      ? 'bg-[#056B3C] text-white shadow-sm'
+                      : 'text-[#313834] hover:bg-[#E6F5ED]/60 hover:text-[#056B3C]'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#5C6460]'}`} />
+                    <span className="truncate">{t.label}</span>
+                  </span>
+                  {'count' in t && typeof t.count === 'number' && (
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold leading-none ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'highlightCount' in t && t.highlightCount
+                          ? 'bg-[#079B55] text-white'
+                          : 'bg-[#F0F3F1] text-[#5C6460]'
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="mt-6 w-full rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2.5 text-left text-xs font-semibold text-[#151515] transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-        >
-          Logout
-        </button>
+        <div className="mt-6 border-t border-[#E2E6E3] pt-4">
+          <div className="mb-3 flex items-center gap-2.5 rounded-xl bg-[#F7F8F6] px-3 py-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#056B3C] text-xs font-bold text-white">
+              {userInitial}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-[#151515]">
+                {user?.fullName || 'Candidate'}
+              </p>
+              <p className="truncate text-[10px] text-[#5C6460]">{user?.email || ''}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200/80 bg-white px-3.5 py-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Logout</span>
+          </button>
+        </div>
       </aside>
 
       <div className="min-w-0 flex-1 overflow-x-clip">
@@ -561,7 +875,7 @@ export default function DashboardPage() {
             <img
               src="/essprout-logo.jpg"
               alt="ESSPROUT"
-              className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain"
+              className="h-8 w-8 shrink-0 rounded-lg border border-[#E2E6E3] bg-white object-contain p-0.5"
             />
             <span className="truncate font-serif text-base font-bold text-[#151515]">
               ESSPROUT
@@ -588,30 +902,46 @@ export default function DashboardPage() {
         {mobileMenuOpen && (
           <div className="sticky top-[57px] z-20 border-b border-[#E2E6E3] bg-white p-3 shadow-md md:hidden">
             <nav className="grid grid-cols-1 gap-1">
-              {tabs.map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => {
-                    setTab(t.key);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
-                    tab === t.key
-                      ? 'bg-[#056B3C] text-white'
-                      : 'text-[#151515] hover:bg-[#F7F8F6]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+              {tabs.map((t) => {
+                const Icon = t.icon;
+                const isActive = tab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => {
+                      setTab(t.key);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                      isActive
+                        ? 'bg-[#056B3C] text-white'
+                        : 'text-[#151515] hover:bg-[#F7F8F6]'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[#5C6460]'}`} />
+                      <span className="truncate">{t.label}</span>
+                    </span>
+                    {'count' in t && typeof t.count === 'number' && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold leading-none ${
+                          isActive ? 'bg-white/20 text-white' : 'bg-[#F0F3F1] text-[#5C6460]'
+                        }`}
+                      >
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   handleLogout();
                 }}
-                className="mt-1 flex w-full items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-left text-xs font-semibold text-red-600 hover:bg-red-50"
+                className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Logout
@@ -651,24 +981,47 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="p-3 sm:p-6 md:p-8">
+        <div className="w-full min-w-0 p-3 sm:p-6 md:p-8">
 
         {/* Quick current-section pill on mobile */}
-        <div className="mb-3 flex items-center justify-between rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2.5 text-xs md:hidden">
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2.5 text-xs md:hidden">
           <span className="text-[#5C6460]">Section</span>
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1 font-semibold text-[#056B3C]"
+            className="inline-flex min-w-0 items-center gap-1 font-semibold text-[#056B3C]"
           >
-            <span>{tabs.find((t) => t.key === tab)?.label || 'Menu'}</span>
-            {mobileMenuOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            <span className="truncate">{tabs.find((t) => t.key === tab)?.label || 'Menu'}</span>
+            {mobileMenuOpen ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
           </button>
         </div>
 
         {saveMsg && (
-          <div className="mt-4 rounded-xl border border-[#079B55]/30 bg-[#E6F5ED] px-4 py-3 text-sm text-[#056B3C]">
-            {saveMsg}
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mt-4 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+              saveMsg.tone === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-[#079B55]/30 bg-[#E6F5ED] text-[#056B3C]'
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              {saveMsg.tone === 'error' ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#079B55]" />
+              )}
+              <span className="break-words">{saveMsg.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSaveMsg(null)}
+              aria-label="Dismiss message"
+              className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         )}
 
@@ -679,15 +1032,15 @@ export default function DashboardPage() {
             {error}
           </div>
         ) : (
-          <div className="mt-6">
+          <div className="mt-6 min-w-0">
             {tab === 'profile' && (
-              <div className="space-y-6">
-                <div className="rounded-2xl border border-[#E2E6E3] bg-white p-6">
+              <div className="min-w-0 space-y-5 sm:space-y-6">
+                <div className="w-full min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-2 sm:items-center">
                     <div className="min-w-0 flex-1">
                       <h2 className="font-serif text-lg font-bold">Quick Start with Your Resume</h2>
                       <p className="mt-0.5 text-xs text-[#5C6460]">
-                        Upload a PDF or DOCX to auto-fill your headline, skills, and experience.
+                        Upload a PDF or DOCX (max 5 MB) to keep your latest resume ready for applications.
                       </p>
                     </div>
                     <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
@@ -695,60 +1048,113 @@ export default function DashboardPage() {
                     </span>
                   </div>
                   {(profile?.resumes?.length ?? 0) === 0 ? (
-                    <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#079B55]/35 bg-[#F2F9F5] px-6 py-8 text-center transition hover:border-[#079B55]">
+                    <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#079B55]/35 bg-[#F2F9F5] px-4 py-8 text-center transition hover:border-[#079B55] sm:px-6">
+                      <Upload className="mb-2 h-6 w-6 text-[#079B55]" />
                       <span className="text-sm font-semibold text-[#151515]">
-                        Drop your resume here or click to browse
+                        {resumeBusy ? 'Uploading resume...' : 'Drop your resume here or click to browse'}
                       </span>
                       <span className="mt-1 text-xs text-[#5C6460]">
-                        Supports PDF and DOCX up to 5 MB
+                        Supports PDF, DOC, and DOCX up to 5 MB
                       </span>
                       <input
                         type="file"
                         accept=".pdf,.doc,.docx"
-                        onChange={handleResumeUpload}
+                        disabled={resumeBusy}
+                        onChange={(e) => handleResumeUpload(e, false)}
                         className="hidden"
                       />
                     </label>
                   ) : (
-                    <div className="mt-4">
+                    <div className="mt-4 space-y-3">
                       {profile?.resumes?.slice(-1).map((r) => (
                         <div
                           key={r.version}
-                          className="flex flex-col gap-3 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-4 text-xs sm:flex-row sm:items-center sm:justify-between"
+                          className="flex flex-col gap-3 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:p-4"
                         >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-[#151515]">{r.fileName}</p>
-                            <p className="mt-0.5 text-[11px] text-[#5C6460]">
-                              {formatDateTimeIST(r.uploadedAt)}
-                            </p>
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <FileText className="mt-0.5 h-5 w-5 shrink-0 text-[#056B3C]" />
+                            <div className="min-w-0 flex-1">
+                              <p className="break-all font-semibold text-[#151515] sm:truncate">{r.fileName}</p>
+                              <p className="mt-0.5 text-[11px] text-[#5C6460]">
+                                Uploaded {formatDateTimeIST(r.uploadedAt)}
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex shrink-0 flex-wrap gap-2">
+                          <div className="grid shrink-0 grid-cols-3 gap-2 sm:flex sm:flex-wrap">
                             <button
                               type="button"
-                              onClick={() => handleDownloadResume(r.version)}
-                              className="rounded-lg border border-[#079B55] bg-white px-3 py-1.5 font-semibold text-[#079B55] hover:bg-[#E6F5ED]"
+                              disabled={resumeBusy}
+                              onClick={() => handleDownloadResume(r.version, r.fileName)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#079B55] bg-white px-2.5 py-1.5 font-semibold text-[#079B55] hover:bg-[#E6F5ED] disabled:opacity-60 sm:px-3"
                             >
-                              Download
+                              <Download className="h-3.5 w-3.5 shrink-0" />
+                              <span>Download</span>
                             </button>
-                            <label className="cursor-pointer rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-semibold text-[#151515] hover:bg-[#F7F8F6]">
-                              Replace
+                            <label className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-1.5 font-semibold text-[#151515] hover:bg-[#F7F8F6] sm:px-3 ${resumeBusy ? 'pointer-events-none opacity-60' : ''}`}>
+                              <Upload className="h-3.5 w-3.5 shrink-0" />
+                              <span>Replace</span>
                               <input
                                 type="file"
                                 accept=".pdf,.doc,.docx"
-                                onChange={handleResumeUpload}
+                                disabled={resumeBusy}
+                                onChange={(e) => handleResumeUpload(e, true)}
                                 className="hidden"
                               />
                             </label>
                             <button
                               type="button"
-                              onClick={() => handleDeleteResume(r.version)}
-                              className="rounded-lg border border-red-200 bg-white px-3 py-1.5 font-semibold text-red-600 hover:bg-red-50"
+                              disabled={resumeBusy}
+                              onClick={() =>
+                                handleDeleteResume(
+                                  r.version,
+                                  (profile?.resumes?.length ?? 0) > 1 ? 'all' : undefined
+                                )
+                              }
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60 sm:px-3"
                             >
-                              Delete
+                              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                              <span>Delete</span>
                             </button>
                           </div>
                         </div>
                       ))}
+                      {(profile?.resumes?.length ?? 0) > 1 && (
+                        <div className="rounded-xl border border-[#E2E6E3]/80 bg-white px-3.5 py-2.5 text-[11px] text-[#5C6460]">
+                          <p className="font-medium text-[#151515]">
+                            Earlier uploaded versions ({(profile?.resumes?.length ?? 0) - 1})
+                          </p>
+                          <div className="mt-1.5 space-y-1.5">
+                            {profile?.resumes
+                              ?.slice(0, -1)
+                              .reverse()
+                              .map((old) => (
+                                <div key={old.version} className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="min-w-0 flex-1 break-all sm:truncate">
+                                    v{old.version} • {old.fileName}
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={resumeBusy}
+                                      onClick={() => handleDownloadResume(old.version, old.fileName)}
+                                      className="font-semibold text-[#079B55] hover:underline"
+                                    >
+                                      Download
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={resumeBusy}
+                                      onClick={() => handleDeleteResume(old.version)}
+                                      className="font-semibold text-red-600 hover:underline"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -781,10 +1187,10 @@ export default function DashboardPage() {
                       </div>
                       <div>
                         <p className="text-xs font-medium text-[#5C6460]">Years of Experience</p>
-                        <p className="mt-0.5 text-[#151515]">{experienceYears} yrs</p>
+                        <p className="mt-0.5 text-[#151515]">{Number(experienceYearsText || 0)} yrs</p>
                       </div>
                       <div>
-                        <p className="text-xs font-medium text-[#5C6460]">Qualification</p>
+                        <p className="text-xs font-medium text-[#5C6460]">Highest Qualification</p>
                         <p className="mt-0.5 text-[#151515]">{qualification || '—'}</p>
                       </div>
                       <div>
@@ -805,7 +1211,7 @@ export default function DashboardPage() {
                       </div>
                       <div>
                         <p className="text-xs font-medium text-[#5C6460]">Notice Period</p>
-                        <p className="mt-0.5 text-[#151515]">{noticePeriodDays} days</p>
+                        <p className="mt-0.5 text-[#151515]">{Number(noticePeriodText || 0)} days</p>
                       </div>
                       <div className="sm:col-span-2">
                         <p className="text-xs font-medium text-[#5C6460]">Languages</p>
@@ -901,27 +1307,27 @@ export default function DashboardPage() {
                   <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
                     <div className="min-w-0 space-y-1">
                       <label htmlFor="profile-exp-years" className="block text-xs font-medium text-[#5C6460]">
-                        Years of Experience
+                        Years of Experience (0–60)
                       </label>
                       <input
                         id="profile-exp-years"
-                        type="number"
-                        min={0}
-                        value={experienceYears}
-                        onChange={(e) => setExperienceYears(Number(e.target.value))}
+                        type="text"
+                        inputMode="numeric"
+                        value={experienceYearsText}
+                        onChange={(e) => setExperienceYearsText(sanitizeIntegerInput(e.target.value))}
                         placeholder="0"
                         className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
                       />
                     </div>
                     <div className="min-w-0 space-y-1">
                       <label htmlFor="profile-qualification" className="block text-xs font-medium text-[#5C6460]">
-                        Qualification
+                        Highest Qualification
                       </label>
                       <input
                         id="profile-qualification"
                         value={qualification}
                         onChange={(e) => setQualification(e.target.value)}
-                        placeholder="e.g., B.Tech, MBA"
+                        placeholder="e.g., B.E, B.Tech, MBA"
                         className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
                       />
                     </div>
@@ -953,30 +1359,35 @@ export default function DashboardPage() {
                   <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
                     <div className="min-w-0 space-y-1">
                       <label htmlFor="profile-expected-ctc" className="block text-xs font-medium text-[#5C6460]">
-                        Expected CTC (INR)
+                        Expected CTC (INR / Year)
                       </label>
-                      <input
-                        id="profile-expected-ctc"
-                        type="text"
-                        inputMode="numeric"
-                        value={expectedSalaryText}
-                        onChange={(e) =>
-                          setExpectedSalaryText(formatIndianNumberInput(e.target.value))
-                        }
-                        placeholder="e.g., 6,00,000"
-                        className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
-                      />
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#5C6460]">
+                          ₹
+                        </span>
+                        <input
+                          id="profile-expected-ctc"
+                          type="text"
+                          inputMode="numeric"
+                          value={expectedSalaryText}
+                          onChange={(e) =>
+                            setExpectedSalaryText(formatIndianNumberInput(e.target.value))
+                          }
+                          placeholder="e.g., 6,00,000"
+                          className="w-full min-w-0 rounded-lg border border-[#E2E6E3] py-2 pl-7 pr-3 text-sm focus:border-[#079B55] focus:outline-none"
+                        />
+                      </div>
                     </div>
                     <div className="min-w-0 space-y-1">
                       <label htmlFor="profile-notice-period" className="block text-xs font-medium text-[#5C6460]">
-                        Notice Period (Days)
+                        Notice Period (Days, 0–180)
                       </label>
                       <input
                         id="profile-notice-period"
-                        type="number"
-                        min={0}
-                        value={noticePeriodDays}
-                        onChange={(e) => setNoticePeriodDays(Number(e.target.value))}
+                        type="text"
+                        inputMode="numeric"
+                        value={noticePeriodText}
+                        onChange={(e) => setNoticePeriodText(sanitizeIntegerInput(e.target.value))}
                         placeholder="e.g., 30"
                         className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
                       />
@@ -995,30 +1406,66 @@ export default function DashboardPage() {
                     </div>
                   </div>
                   <div className="min-w-0 space-y-2 border-t border-[#E2E6E3] pt-3">
-                    <p className="text-xs font-semibold">Education ({education.length})</p>
+                    <div className="flex flex-wrap items-baseline justify-between gap-1">
+                      <p className="text-xs font-semibold">Education ({education.length})</p>
+                      <p className="text-[11px] text-[#5C6460]">Adding a degree fills Highest Qualification if empty.</p>
+                    </div>
                     {education.length > 0 && (
-                      <ul className="space-y-1">
+                      <ul className="space-y-1.5">
                         {education.map((ed, idx) => (
-                          <li key={`${ed.degree}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg bg-[#F7F8F6] px-2.5 py-1.5 text-xs">
-                            <span className="min-w-0 truncate"><span className="font-medium text-[#151515]">{ed.degree}</span> — <span className="text-[#5C6460]">{ed.institution}</span></span>
+                          <li key={`${ed.degree}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F7F8F6] px-2.5 py-2 text-xs">
+                            <span className="min-w-0 flex-1 break-words">
+                              <span className="font-medium text-[#151515]">{ed.degree}</span>
+                              {ed.institution ? (
+                                <>
+                                  {' — '}
+                                  <span className="text-[#5C6460]">{ed.institution}</span>
+                                </>
+                              ) : null}
+                            </span>
                             <button type="button" onClick={() => setEducation(education.filter((_, i) => i !== idx))} className="shrink-0 text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
                           </li>
                         ))}
                       </ul>
                     )}
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                      <input value={eduDegree} onChange={(e) => setEduDegree(e.target.value)} placeholder="Degree" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
-                      <input value={eduInst} onChange={(e) => setEduInst(e.target.value)} placeholder="Institution" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
-                      <button type="button" onClick={() => { if (eduDegree.trim() && eduInst.trim()) { setEducation([...education, { degree: eduDegree.trim(), institution: eduInst.trim() }]); setEduDegree(''); setEduInst(''); } }} className="w-full rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:w-auto">Add</button>
+                      <input value={eduDegree} onChange={(e) => setEduDegree(e.target.value)} placeholder="Degree (e.g., B.E Computer Science)" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
+                      <input value={eduInst} onChange={(e) => setEduInst(e.target.value)} placeholder="Institution / University" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!eduDegree.trim() || !eduInst.trim()) {
+                            setSaveMsg({ text: 'Enter both Degree and Institution to add Education.', tone: 'error' });
+                            return;
+                          }
+                          const trimmedDegree = eduDegree.trim();
+                          setEducation([...education, { degree: trimmedDegree, institution: eduInst.trim() }]);
+                          if (!qualification.trim()) setQualification(trimmedDegree);
+                          setEduDegree('');
+                          setEduInst('');
+                        }}
+                        className="w-full rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:w-auto"
+                      >
+                        Add
+                      </button>
                     </div>
                   </div>
                   <div className="min-w-0 space-y-2 border-t border-[#E2E6E3] pt-3">
                     <p className="text-xs font-semibold">Work Experience ({experience.length})</p>
                     {experience.length > 0 && (
-                      <ul className="space-y-1">
+                      <ul className="space-y-1.5">
                         {experience.map((ex, idx) => (
-                          <li key={`${ex.title}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg bg-[#F7F8F6] px-2.5 py-1.5 text-xs">
-                            <span className="min-w-0 truncate"><span className="font-medium text-[#151515]">{ex.title}</span> — <span className="text-[#5C6460]">{ex.company}</span></span>
+                          <li key={`${ex.title}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F7F8F6] px-2.5 py-2 text-xs">
+                            <span className="min-w-0 flex-1 break-words">
+                              <span className="font-medium text-[#151515]">{ex.title}</span>
+                              {ex.company ? (
+                                <>
+                                  {' — '}
+                                  <span className="text-[#5C6460]">{ex.company}</span>
+                                </>
+                              ) : null}
+                              {ex.fileName ? <span className="text-[#5C6460]"> ({ex.fileName})</span> : null}
+                            </span>
                             <button type="button" onClick={() => setExperience(experience.filter((_, i) => i !== idx))} className="shrink-0 text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
                           </li>
                         ))}
@@ -1037,17 +1484,36 @@ export default function DashboardPage() {
                             onChange={(e) => setExpFile(e.target.files?.[0]?.name || '')}
                           />
                         </label>
-                        <button type="button" onClick={() => { if (expTitle.trim() && expCompany.trim()) { setExperience([...experience, { title: expTitle.trim(), company: expCompany.trim(), startDate: new Date().toISOString(), fileName: expFile || undefined }]); setExpTitle(''); setExpCompany(''); setExpFile(''); } }} className="flex-1 rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:flex-none">Add</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!expTitle.trim() || !expCompany.trim()) {
+                              setSaveMsg({ text: 'Enter both Role Title and Company to add Work Experience.', tone: 'error' });
+                              return;
+                            }
+                            setExperience([...experience, { title: expTitle.trim(), company: expCompany.trim(), startDate: new Date().toISOString(), fileName: expFile || undefined }]);
+                            setExpTitle('');
+                            setExpCompany('');
+                            setExpFile('');
+                          }}
+                          className="flex-1 rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:flex-none"
+                        >
+                          Add
+                        </button>
                       </div>
                     </div>
                   </div>
                   <div className="min-w-0 space-y-2 border-t border-[#E2E6E3] pt-3">
                     <p className="text-xs font-semibold">Certifications ({certifications.length})</p>
                     {certifications.length > 0 && (
-                      <ul className="space-y-1">
+                      <ul className="space-y-1.5">
                         {certifications.map((c, idx) => (
-                          <li key={`${c.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg bg-[#F7F8F6] px-2.5 py-1.5 text-xs">
-                            <span className="min-w-0 truncate"><span className="font-medium text-[#151515]">{c.name}</span>{c.issuer ? ` — ${c.issuer}` : ''}</span>
+                          <li key={`${c.name || 'cert'}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E6E3]/80 bg-[#F7F8F6] px-2.5 py-2 text-xs">
+                            <span className="min-w-0 flex-1 break-words">
+                              <span className="font-medium text-[#151515]">{c.name || 'Certification'}</span>
+                              {c.issuer ? <span className="text-[#5C6460]"> — {c.issuer}</span> : null}
+                              {c.fileName ? <span className="text-[#5C6460]"> ({c.fileName})</span> : null}
+                            </span>
                             <button type="button" onClick={() => setCertifications(certifications.filter((_, i) => i !== idx))} className="shrink-0 text-[11px] font-semibold text-red-600 hover:underline">Remove</button>
                           </li>
                         ))}
@@ -1055,7 +1521,7 @@ export default function DashboardPage() {
                     )}
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
                       <input value={certName} onChange={(e) => setCertName(e.target.value)} placeholder="Certification Name" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
-                      <input value={certIssuer} onChange={(e) => setCertIssuer(e.target.value)} placeholder="Issuer" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
+                      <input value={certIssuer} onChange={(e) => setCertIssuer(e.target.value)} placeholder="Issuer (optional)" className="w-full min-w-0 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#079B55] focus:outline-none" />
                       <div className="flex gap-2 sm:contents">
                         <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-[#E2E6E3] bg-[#F7F8F6] px-3 py-2 text-xs font-medium text-[#5C6460] hover:border-[#079B55] hover:text-[#079B55] sm:flex-none">
                           <span className="max-w-[110px] truncate">{certFile || 'Upload'}</span>
@@ -1066,7 +1532,22 @@ export default function DashboardPage() {
                             onChange={(e) => setCertFile(e.target.files?.[0]?.name || '')}
                           />
                         </label>
-                        <button type="button" onClick={() => { if (certName.trim()) { setCertifications([...certifications, { name: certName.trim(), issuer: certIssuer.trim() || undefined, fileName: certFile || undefined }]); setCertName(''); setCertIssuer(''); setCertFile(''); } }} className="flex-1 rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:flex-none">Add</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!certName.trim()) {
+                              setSaveMsg({ text: 'Enter a Certification Name before clicking Add.', tone: 'error' });
+                              return;
+                            }
+                            setCertifications([...certifications, { name: certName.trim(), issuer: certIssuer.trim() || undefined, fileName: certFile || undefined }]);
+                            setCertName('');
+                            setCertIssuer('');
+                            setCertFile('');
+                          }}
+                          className="flex-1 rounded-lg border border-[#079B55] px-4 py-2 text-xs font-semibold text-[#079B55] hover:bg-[#E6F5ED] sm:flex-none"
+                        >
+                          Add
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1096,9 +1577,9 @@ export default function DashboardPage() {
               );
               const activeJobId = activeApp?.jobId?._id;
               return (
-              <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-serif text-xl font-bold">Recommended Jobs for You</h2>
+              <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-6">
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <h2 className="font-serif text-lg font-bold sm:text-xl">Recommended Jobs for You</h2>
                   <Link to="/jobs" className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#079B55] hover:underline">
                     View All Jobs →
                   </Link>
@@ -1113,30 +1594,30 @@ export default function DashboardPage() {
                       return (
                         <div
                           key={j._id}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E6E3] p-3.5 text-sm sm:p-4"
+                          className="flex flex-col gap-3 rounded-xl border border-[#E2E6E3] p-3.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:p-4"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-[#151515]">{j.title}</p>
+                            <p className="break-words font-semibold text-[#151515]">{j.title}</p>
                             <p className="mt-0.5 text-xs leading-relaxed text-[#5C6460]">
                               {j.companyId?.name || 'Employer'} • {j.location} • {j.jobType}
                             </p>
                           </div>
                           {isThisApplied ? (
-                            <span className="shrink-0 self-center whitespace-nowrap rounded-lg bg-[#E6F5ED] px-3 py-2 text-xs font-semibold text-[#056B3C]">
+                            <span className="inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#E6F5ED] px-3 py-2 text-xs font-semibold text-[#056B3C] sm:w-auto">
                               Already Applied
                             </span>
                           ) : hasOtherActive ? (
                             <button
                               type="button"
                               onClick={() => setTab('applications')}
-                              className="shrink-0 self-center whitespace-nowrap rounded-lg border border-[#E2E6E3] bg-[#F7F8F6] px-3 py-2 text-xs font-semibold text-[#5C6460] hover:border-[#079B55] hover:text-[#056B3C]"
+                              className="w-full shrink-0 whitespace-nowrap rounded-lg border border-[#E2E6E3] bg-[#F7F8F6] px-3 py-2 text-xs font-semibold text-[#5C6460] hover:border-[#079B55] hover:text-[#056B3C] sm:w-auto"
                             >
                               Active App
                             </button>
                           ) : (
                             <Link
                               to={`/jobs?q=${encodeURIComponent(j.title)}`}
-                              className="shrink-0 self-center whitespace-nowrap rounded-lg bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
+                              className="inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C] sm:w-auto"
                             >
                               Apply Free
                             </Link>
@@ -1365,38 +1846,90 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {tab === 'plans' && (
+            {tab === 'plans' && (() => {
+              const sub = profile?.activeSubscription;
+              const isPrem = Boolean(profile?.isPremium || sub?.status === 'active');
+              const remainingDays =
+                sub?.endsAt && !Number.isNaN(new Date(sub.endsAt).getTime())
+                  ? Math.max(0, Math.ceil((new Date(sub.endsAt).getTime() - Date.now()) / 86400000))
+                  : null;
+              return (
               <div className="space-y-5">
-                <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className={`rounded-2xl border p-4 sm:p-6 ${isPrem ? 'border-[#079B55]/40 bg-[#E6F5ED]/40' : 'border-[#E2E6E3] bg-white'}`}>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <h2 className="font-serif text-xl font-bold">Subscription Plans</h2>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#056B3C] shadow-xs">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#079B55]" />
+                        {isPrem ? 'Current Plan Active' : 'Free Plan Active'}
+                      </span>
+                      <h2 className="mt-2 font-serif text-xl font-bold text-[#151515] sm:text-2xl">
+                        {isPrem ? sub?.planName || 'Candidate Premium' : 'Free Candidate Plan'}
+                      </h2>
                       <p className="mt-0.5 text-xs text-[#5C6460]">
-                        Current Plan:{' '}
-                        <span className="font-semibold text-[#056B3C]">
-                          {profile?.isPremium ? 'Premium Plan – Active' : 'Free Plan – Active'}
-                        </span>
+                        {isPrem
+                          ? 'Your optional Premium benefits are active across your candidate account.'
+                          : 'Job registration, search, and applications on Essprout are always 100% free.'}
                       </p>
                     </div>
+                    <Link
+                      to="/subscriptions"
+                      className="inline-flex w-fit shrink-0 items-center justify-center rounded-lg border border-[#079B55] bg-white px-3.5 py-2 text-xs font-semibold text-[#056B3C] hover:bg-[#E6F5ED]"
+                    >
+                      View Career Services
+                    </Link>
                   </div>
+                  {isPrem && (
+                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#079B55]/20 pt-4 text-xs sm:grid-cols-4">
+                      <div>
+                        <p className="text-[#5C6460]">Amount Paid</p>
+                        <p className="mt-0.5 font-semibold text-[#151515]">
+                          {formatINR(sub?.amountINR ?? 299)}
+                          <span className="font-normal text-[#5C6460]"> / {sub?.billingCycle || 'month'}</span>
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#5C6460]">Started On</p>
+                        <p className="mt-0.5 font-semibold text-[#151515]">
+                          {sub?.startsAt ? formatDate(sub.startsAt) : 'Active'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#5C6460]">Valid Until</p>
+                        <p className="mt-0.5 font-semibold text-[#151515]">
+                          {sub?.endsAt ? formatDate(sub.endsAt) : '30 days from purchase'}
+                          {remainingDays !== null ? (
+                            <span className="ml-1 font-normal text-[#056B3C]">({remainingDays}d left)</span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#5C6460]">Payment Reference</p>
+                        <p className="mt-0.5 break-all font-mono text-[11px] font-semibold text-[#151515]">
+                          {sub?.razorpayPaymentId || sub?.invoiceNumber || 'Verified'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
+
                 <div className="grid gap-6 md:grid-cols-2">
                   {candidatePlans.map((plan) => {
                     const price = Number(plan.totalPriceINR ?? plan.priceMonthlyINR ?? 0);
                     const isFree = price === 0;
-                    const isCurrent = isFree ? !profile?.isPremium : Boolean(profile?.isPremium);
+                    const isCurrent = isFree ? !isPrem : isPrem;
                     return (
                       <div
                         key={plan.code}
-                        className={`flex flex-col justify-between rounded-2xl border bg-white p-6 shadow-sm ${
-                          !isFree ? 'border-2 border-[#079B55]' : 'border-[#E2E6E3]'
+                        className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm sm:p-6 ${
+                          isCurrent ? 'border-2 border-[#079B55]' : 'border-[#E2E6E3]'
                         }`}
                       >
                         <div>
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <h3 className="font-serif text-2xl font-bold">{plan.name}</h3>
                             {isCurrent && (
-                              <span className="rounded-full bg-[#E6F5ED] px-2.5 py-0.5 text-[11px] font-semibold text-[#056B3C]">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F5ED] px-2.5 py-0.5 text-[11px] font-semibold text-[#056B3C]">
+                                <CheckCircle2 className="h-3 w-3" />
                                 Active
                               </span>
                             )}
@@ -1422,20 +1955,26 @@ export default function DashboardPage() {
                           type="button"
                           disabled={isCurrent}
                           onClick={() => handleUpgradePlan(plan)}
-                          className="mt-6 w-full rounded-xl bg-[#079B55] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#056B3C] disabled:cursor-not-allowed disabled:opacity-60"
+                          className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#079B55] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#056B3C] disabled:cursor-default disabled:bg-[#E6F5ED] disabled:text-[#056B3C]"
                         >
-                          {isCurrent
-                            ? 'Current Plan'
-                            : isFree
-                            ? 'Free Plan'
-                            : 'Upgrade'}
+                          {isCurrent ? (
+                            <>
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Current Plan
+                            </>
+                          ) : isFree ? (
+                            'Free Plan'
+                          ) : (
+                            'Upgrade'
+                          )}
                         </button>
                       </div>
                     );
                   })}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {tab === 'notifications' && (
               <div className="rounded-2xl border border-[#E2E6E3] bg-white p-6">

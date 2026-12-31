@@ -424,9 +424,9 @@ export function CandidatesManagementView() {
         </p>
       </div>
 
-      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:w-auto sm:min-w-[240px] sm:flex-1">
+      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+          <div className="relative w-full sm:min-w-[240px] sm:flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C6460]" />
             <input
               type="text"
@@ -436,28 +436,35 @@ export function CandidatesManagementView() {
               className="w-full rounded-xl border border-[#E2E6E3] py-2 pl-10 pr-3.5 text-sm focus:border-[#1E354D] focus:outline-none"
             />
           </div>
-          <select
-            value={planFilter}
-            onChange={(e) => setPlanFilter(e.target.value as 'all' | 'free' | 'paid')}
-            className="rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
-          >
-            <option value="all">All Plans</option>
-            <option value="free">Free</option>
-            <option value="paid">Paid</option>
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'suspended')}
-            className="rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
-          >
-            <option value="all">All Status</option>
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-          </select>
+          <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-3">
+            <select
+              value={planFilter}
+              onChange={(e) => setPlanFilter(e.target.value as 'all' | 'free' | 'paid')}
+              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-xs font-medium focus:border-[#1E354D] focus:outline-none sm:w-auto sm:px-3.5 sm:text-sm"
+            >
+              <option value="all">All Plans</option>
+              <option value="free">Free</option>
+              <option value="paid">Paid</option>
+            </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'suspended')}
+              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-xs font-medium focus:border-[#1E354D] focus:outline-none sm:w-auto sm:px-3.5 sm:text-sm"
+            >
+              <option value="all">All Status</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+            </select>
+          </div>
           <button
             type="button"
-            onClick={loadCandidates}
-            className="rounded-xl border border-[#E2E6E3] px-4 py-2 text-sm font-semibold text-[#151515] hover:bg-[#F7F8F6]"
+            onClick={() => {
+              setSearch('');
+              setPlanFilter('all');
+              setStatusFilter('all');
+              loadCandidates();
+            }}
+            className="w-full rounded-xl border border-[#E2E6E3] px-4 py-2 text-xs font-semibold text-[#151515] hover:bg-[#F7F8F6] sm:w-auto sm:text-sm"
           >
             Refresh
           </button>
@@ -474,8 +481,79 @@ export function CandidatesManagementView() {
           </div>
         )}
 
-        <div className="mt-5 overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        {/* Mobile card list */}
+        <div className="mt-4 space-y-3 md:hidden">
+          {loading ? (
+            <p className="py-6 text-center text-xs text-[#5C6460]">Loading candidates...</p>
+          ) : filtered.length === 0 ? (
+            <p className="py-6 text-center text-xs text-[#5C6460]">No candidates found.</p>
+          ) : (
+            filtered.map((c) => (
+              <div
+                key={c._id}
+                onClick={() => openCandidateDetails(c._id)}
+                className="cursor-pointer space-y-2.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs transition hover:border-[#1E354D]/40"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#151515]">{c.fullName}</p>
+                    <p className="break-all text-[11px] text-[#5C6460]">{c.email}</p>
+                    <p className="mt-0.5 text-[11px] text-[#5C6460]">{c.phone || '—'}</p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                        c.planType === 'Paid'
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {c.planType === 'Paid' ? 'Paid' : 'Free'}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                        c.isActive !== false
+                          ? 'bg-[#FFF4DC] text-[#152638]'
+                          : 'bg-red-50 text-red-700'
+                      }`}
+                    >
+                      {c.isActive !== false ? 'Active' : 'Suspended'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 border-t border-[#E2E6E3] pt-2" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => openCandidateDetails(c._id)}
+                    className="flex-1 rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 text-xs font-medium text-[#151515]"
+                  >
+                    View Profile
+                  </button>
+                  <button
+                    type="button"
+                    disabled={togglingId === c._id}
+                    onClick={() => toggleStatus(c)}
+                    className={`flex-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                      c.isActive !== false
+                        ? 'border-red-200 bg-white text-red-700 hover:bg-red-50'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {togglingId === c._id
+                      ? 'Saving...'
+                      : c.isActive !== false
+                      ? 'Suspend'
+                      : 'Activate'}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop table */}
+        <div className="mt-5 hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
               <tr className="border-b border-[#E2E6E3] text-xs font-semibold uppercase tracking-wide text-[#5C6460]">
                 <th className="py-3 pr-4">Name</th>
@@ -510,12 +588,12 @@ export function CandidatesManagementView() {
                       {c.fullName}
                     </td>
                     <td className="py-3 pr-4 text-[#5C6460]">{c.email}</td>
-                    <td className="py-3 pr-4 text-[#5C6460]">{c.phone || '—'}</td>
+                    <td className="whitespace-nowrap py-3 pr-4 text-[#5C6460]">{c.phone || '—'}</td>
                     <td className="py-3 pr-4">
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                           c.planType === 'Paid'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
                             : 'bg-gray-100 text-gray-600'
                         }`}
                       >

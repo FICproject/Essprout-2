@@ -146,7 +146,7 @@ export default function LoginPage() {
               autoCorrect="off"
               spellCheck={false}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => setEmail(e.target.value.toLowerCase())}
               className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
             />
           </div>
@@ -171,6 +171,9 @@ export default function LoginPage() {
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <p className="mt-1 text-[11px] text-[#5C6460]">
+                Tip: Use a strong password (min 8 characters with uppercase, number, and special character).
+              </p>
             </div>
           )}
 

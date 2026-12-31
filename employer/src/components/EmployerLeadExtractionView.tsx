@@ -43,7 +43,9 @@ interface LeadMatchItem {
     _id: string;
     fullName: string;
     designation?: string;
+    preferredRole?: string;
     skills?: string[];
+    softSkills?: string[];
     experienceYears?: number;
     location?: string;
     qualification?: string;
@@ -89,6 +91,8 @@ export function EmployerLeadExtractionView() {
   const [form, setForm] = useState({
     jobRole: '',
     skills: '',
+    softSkills: '',
+    experienceLevel: 'any' as 'any' | 'fresher' | 'experienced',
     industry: '',
     minExperience: '',
     maxExperience: '',
@@ -186,6 +190,16 @@ export function EmployerLeadExtractionView() {
     setSubmitting(true);
     setMessage('');
     setError('');
+    const maxAllowed = usage?.remainingLeads && usage.remainingLeads > 0
+      ? usage.remainingLeads
+      : usage?.purchasedLeads || 0;
+    const requestedCount = form.leadsRequired ? Number(form.leadsRequired) : 0;
+    if (maxAllowed > 0 && requestedCount > maxAllowed) {
+      setError(`Leads Required cannot exceed your available limit of ${maxAllowed}.`);
+      setSubmitting(false);
+      return;
+    }
+
     try {
       const payload = {
         jobRole: form.jobRole.trim() || undefined,
@@ -193,9 +207,14 @@ export function EmployerLeadExtractionView() {
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
+        softSkills: form.softSkills
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        experienceLevel: form.experienceLevel,
         industry: form.industry.trim() || undefined,
-        minExperience: form.minExperience ? Number(form.minExperience) : undefined,
-        maxExperience: form.maxExperience ? Number(form.maxExperience) : undefined,
+        minExperience: form.minExperience !== '' ? Number(form.minExperience) : undefined,
+        maxExperience: form.maxExperience !== '' ? Number(form.maxExperience) : undefined,
         location: form.location.trim() || undefined,
         education: form.education.trim() || undefined,
         employmentType: form.employmentType.trim() || undefined,
@@ -294,15 +313,15 @@ export function EmployerLeadExtractionView() {
       )}
 
       {message && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700">
-          <CheckCircle2 className="h-4 w-4" />
-          {message}
+        <div className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700 sm:max-w-lg">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span className="break-words">{message}</span>
         </div>
       )}
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
-          <AlertCircle className="h-4 w-4" />
-          {error}
+        <div className="flex w-fit max-w-full items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700 sm:max-w-lg">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="break-words">{error}</span>
         </div>
       )}
 
@@ -319,40 +338,86 @@ export function EmployerLeadExtractionView() {
                 type="text"
                 value={form.jobRole}
                 onChange={(e) => setForm({ ...form, jobRole: e.target.value })}
-                placeholder="e.g. Sales Executive, React Developer"
+                placeholder="e.g. Full Stack Developer, Sales Executive"
                 className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="text-xs font-semibold text-[#151515]">Skills (comma separated)</label>
+              <label className="text-xs font-semibold text-[#151515]">Technical Skills (comma separated)</label>
               <input
                 type="text"
                 value={form.skills}
                 onChange={(e) => setForm({ ...form, skills: e.target.value })}
-                placeholder="e.g. React, TypeScript, Sales"
+                placeholder="e.g. HTML, CSS, React, Java"
                 className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
               />
             </div>
-            <div>
-              <label className="text-xs font-semibold text-[#151515]">Min Exp (yrs)</label>
+            <div className="sm:col-span-2">
+              <label className="text-xs font-semibold text-[#151515]">Soft Skills (comma separated)</label>
               <input
-                type="number"
-                min={0}
-                value={form.minExperience}
-                onChange={(e) => setForm({ ...form, minExperience: e.target.value })}
+                type="text"
+                value={form.softSkills}
+                onChange={(e) => setForm({ ...form, softSkills: e.target.value })}
+                placeholder="e.g. Communication, Teamwork, Problem Solving"
                 className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
               />
             </div>
-            <div>
-              <label className="text-xs font-semibold text-[#151515]">Max Exp (yrs)</label>
-              <input
-                type="number"
-                min={0}
-                value={form.maxExperience}
-                onChange={(e) => setForm({ ...form, maxExperience: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
-              />
+            <div className="sm:col-span-2">
+              <label className="text-xs font-semibold text-[#151515]">Experience Level</label>
+              <div className="mt-1 grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { value: 'any', label: 'Any' },
+                    { value: 'fresher', label: 'Fresher (0 yrs)' },
+                    { value: 'experienced', label: 'Experienced (1+)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        experienceLevel: opt.value,
+                        minExperience: opt.value === 'fresher' ? '0' : opt.value === 'experienced' ? (prev.minExperience && Number(prev.minExperience) >= 1 ? prev.minExperience : '1') : '',
+                        maxExperience: opt.value === 'fresher' ? '0' : prev.maxExperience,
+                      }))
+                    }
+                    className={`rounded-lg border px-2.5 py-2 text-[11px] font-semibold transition ${
+                      form.experienceLevel === opt.value
+                        ? 'border-[#079B55] bg-[#E6F5ED] text-[#056B3C]'
+                        : 'border-[#E2E6E3] bg-white text-[#5C6460] hover:bg-[#F7F8F6]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            {form.experienceLevel !== 'fresher' && (
+              <>
+                <div>
+                  <label className="text-xs font-semibold text-[#151515]">Min Exp (yrs)</label>
+                  <input
+                    type="number"
+                    min={form.experienceLevel === 'experienced' ? 1 : 0}
+                    value={form.minExperience}
+                    onChange={(e) => setForm({ ...form, minExperience: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-[#151515]">Max Exp (yrs)</label>
+                  <input
+                    type="number"
+                    min={form.experienceLevel === 'experienced' ? 1 : 0}
+                    value={form.maxExperience}
+                    onChange={(e) => setForm({ ...form, maxExperience: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
+                  />
+                </div>
+              </>
+            )}
             <div>
               <label className="text-xs font-semibold text-[#151515]">Industry</label>
               <input
@@ -364,12 +429,12 @@ export function EmployerLeadExtractionView() {
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-[#151515]">Preferred Location</label>
+              <label className="text-xs font-semibold text-[#151515]">Work Location</label>
               <input
                 type="text"
                 value={form.location}
                 onChange={(e) => setForm({ ...form, location: e.target.value })}
-                placeholder="e.g. Chennai"
+                placeholder="e.g. Chennai, Bengaluru"
                 className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
               />
             </div>
@@ -385,24 +450,52 @@ export function EmployerLeadExtractionView() {
             </div>
             <div>
               <label className="text-xs font-semibold text-[#151515]">Employment Type</label>
-              <input
-                type="text"
+              <select
                 value={form.employmentType}
                 onChange={(e) => setForm({ ...form, employmentType: e.target.value })}
-                placeholder="e.g. Full-time"
-                className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
-              />
+                className="mt-1 w-full rounded-lg border border-[#E2E6E3] bg-white px-3 py-2 text-xs"
+              >
+                <option value="">Any / All</option>
+                <option value="Full-Time">Full-Time</option>
+                <option value="Part-Time">Part-Time</option>
+                <option value="Contract">Contract</option>
+                <option value="Internship">Internship</option>
+                <option value="Freelance">Freelance</option>
+              </select>
             </div>
-            <div>
-              <label className="text-xs font-semibold text-[#151515]">Leads Required</label>
-              <input
-                type="number"
-                min={1}
-                max={200}
-                value={form.leadsRequired}
-                onChange={(e) => setForm({ ...form, leadsRequired: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
-              />
+            <div className="sm:col-span-2">
+              {(() => {
+                const maxLeads = usage.remainingLeads > 0 ? usage.remainingLeads : usage.purchasedLeads;
+                return (
+                  <>
+                    <label className="text-xs font-semibold text-[#151515]">
+                      Leads Required {maxLeads > 0 ? `(max ${maxLeads})` : ''}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={maxLeads > 0 ? maxLeads : 1}
+                      value={form.leadsRequired}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setForm({ ...form, leadsRequired: '' });
+                          return;
+                        }
+                        const num = Math.max(1, Number(raw));
+                        const capped = maxLeads > 0 ? Math.min(num, maxLeads) : num;
+                        setForm({ ...form, leadsRequired: String(capped) });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs"
+                    />
+                    {maxLeads > 0 && (
+                      <p className="mt-1 text-[10px] text-[#5C6460]">
+                        Limited to your active subscribed balance ({maxLeads} remaining).
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <div className="sm:col-span-2">
               <label className="text-xs font-semibold text-[#151515]">Additional Requirements</label>
@@ -533,8 +626,11 @@ export function EmployerLeadExtractionView() {
                             <div>
                               <div className="text-sm font-bold text-[#151515]">{m.lead.fullName}</div>
                               <div className="text-[#5C6460]">
-                                {m.lead.designation || '—'} • {m.lead.experienceYears ?? 0} yrs •{' '}
-                                {m.lead.location || '—'} • {m.lead.qualification || '—'}
+                                {m.lead.preferredRole || m.lead.designation || '—'} •{' '}
+                                {Number(m.lead.experienceYears ?? 0) < 1
+                                  ? 'Fresher (0 yrs)'
+                                  : `${m.lead.experienceYears} yrs`}{' '}
+                                • {m.lead.location || '—'} • {m.lead.qualification || '—'}
                               </div>
                             </div>
                             <span
@@ -551,6 +647,18 @@ export function EmployerLeadExtractionView() {
                                 <span
                                   key={s}
                                   className="rounded bg-[#E6F5ED] px-2 py-0.5 text-[10px] font-medium text-[#056B3C]"
+                                >
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {Array.isArray(m.lead.softSkills) && m.lead.softSkills.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {m.lead.softSkills.slice(0, 6).map((s) => (
+                                <span
+                                  key={s}
+                                  className="rounded bg-[#EAEFF5] px-2 py-0.5 text-[10px] font-medium text-[#2C4364]"
                                 >
                                   {s}
                                 </span>

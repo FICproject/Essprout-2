@@ -151,18 +151,62 @@ companiesRouter.get(
         NotificationModel.countDocuments({ userId: req.user!.id, isRead: false }),
       ]);
 
-      const branchesRaw = await CompanyBranchModel.find({ companyId: cid, isActive: true })
-        .populate('hrManagerId', 'fullName email role')
-        .sort({ createdAt: -1 })
-        .lean();
+      const [branchesRaw, hrManagers] = await Promise.all([
+        CompanyBranchModel.find({ companyId: cid, isActive: true })
+          .populate('hrManagerId', 'fullName email role')
+          .sort({ createdAt: -1 })
+          .lean(),
+        UserModel.find({
+          companyId: cid,
+          role: 'recruitment_manager',
+          isDeleted: false,
+          isActive: true,
+        })
+          .select('fullName email role branchId assignedBranchIds')
+          .lean(),
+      ]);
 
       const branches = await Promise.all(
         branchesRaw.map(async (b) => {
-          const [vacanciesCount, applicationsCount] = await Promise.all([
+          const [vacanciesCount, publishedVacancies, applicationsCount] = await Promise.all([
             JobModel.countDocuments({ companyId: cid, branchId: b._id, isDeleted: false }),
+            JobModel.countDocuments({
+              companyId: cid,
+              branchId: b._id,
+              status: 'published',
+              isDeleted: false,
+            }),
             ApplicationModel.countDocuments({ companyId: cid, branchId: b._id }),
           ]);
-          return { ...b, vacanciesCount, applicationsCount };
+          const bid = String(b._id);
+          const populatedMgr =
+            b.hrManagerId && typeof b.hrManagerId === 'object' && 'fullName' in b.hrManagerId
+              ? (b.hrManagerId as unknown as {
+                  _id: unknown;
+                  fullName: string;
+                  email: string;
+                  role?: string;
+                })
+              : null;
+          const fallbackMgr = !populatedMgr
+            ? hrManagers.find(
+                (u) =>
+                  (u.branchId && String(u.branchId) === bid) ||
+                  (Array.isArray(u.assignedBranchIds) &&
+                    u.assignedBranchIds.some((id) => String(id) === bid))
+              ) ?? null
+            : null;
+          const hrManager = populatedMgr ?? fallbackMgr;
+          return {
+            ...b,
+            hrManager,
+            hrManagerId: hrManager ?? b.hrManagerId,
+            vacanciesCount,
+            totalVacancies: vacanciesCount,
+            publishedVacancies,
+            applicationsCount,
+            totalApplications: applicationsCount,
+          };
         })
       );
 
@@ -818,6 +862,26 @@ companiesRouter.patch(
           { companyId: req.user.companyId, userId: hrUser._id },
           employerUserUpdate
         );
+      }
+
+      if (parsed.branchId !== undefined || parsed.role !== undefined) {
+        // Clear this user as hrManagerId from branches they no longer manage
+        const targetBranchId = parsed.branchId !== undefined ? parsed.branchId : hrUser.branchId?.toString() || null;
+        if (hrUser.role === 'recruitment_manager' && targetBranchId) {
+          await CompanyBranchModel.updateMany(
+            { companyId: req.user.companyId, hrManagerId: hrUser._id, _id: { $ne: targetBranchId } },
+            { $unset: { hrManagerId: '' } }
+          );
+          await CompanyBranchModel.findOneAndUpdate(
+            { _id: targetBranchId, companyId: req.user.companyId },
+            { hrManagerId: hrUser._id }
+          );
+        } else {
+          await CompanyBranchModel.updateMany(
+            { companyId: req.user.companyId, hrManagerId: hrUser._id },
+            { $unset: { hrManagerId: '' } }
+          );
+        }
       }
 
       res.json({ success: true, message: 'HR user updated', data: hrUser });

@@ -29,8 +29,23 @@ export function BranchVerificationView() {
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any>(null);
+  const [previewDoc, setPreviewDoc] = useState<{ label: string; url: string } | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+
+  const getInlinePreviewUrl = (url: string) => {
+    if (url.includes('/api/v1/storage/local-object') && !url.includes('inline=')) {
+      return `${url}${url.includes('?') ? '&' : '?'}inline=1`;
+    }
+    return url;
+  };
+
+  const isImageDocUrl = (url: string) => {
+    if (/^data:image\//i.test(url)) return true;
+    const keyMatch = url.match(/[?&]key=([^&]+)/i);
+    const target = keyMatch ? decodeURIComponent(keyMatch[1]) : url.split('?')[0];
+    return /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(target);
+  };
 
   const load = () => {
     setLoading(true);
@@ -309,16 +324,14 @@ export function BranchVerificationView() {
                   { label: 'Certificate of Incorporation', url: selected.incorporationDocUrl },
                 ].map((doc) =>
                   doc.url ? (
-                    <a
+                    <button
                       key={doc.label}
-                      href={doc.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      download
+                      type="button"
+                      onClick={() => setPreviewDoc({ label: doc.label, url: doc.url })}
                       className="rounded-lg border border-[#1E354D]/30 bg-[#EAEFF5] px-3 py-1.5 text-xs font-semibold text-[#1E354D] hover:bg-[#dce4ee]"
                     >
-                      View / Download {doc.label}
-                    </a>
+                      View {doc.label}
+                    </button>
                   ) : (
                     <span
                       key={doc.label}
@@ -389,6 +402,55 @@ export function BranchVerificationView() {
                 <span className="inline-flex items-center rounded-xl bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 border border-emerald-200">
                   Approved
                 </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-6"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="flex h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E6E3] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6E3] px-4 py-3 sm:px-5">
+              <h3 className="truncate font-serif text-base font-bold text-[#151515] sm:text-lg">
+                {previewDoc.label}
+              </h3>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewDoc.url}
+                  download
+                  className="rounded-lg bg-[#1E354D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#152638]"
+                >
+                  Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs font-semibold text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F7F8F6] p-3 sm:p-4">
+              {isImageDocUrl(previewDoc.url) ? (
+                <img
+                  src={getInlinePreviewUrl(previewDoc.url)}
+                  alt={previewDoc.label}
+                  className="max-h-full max-w-full rounded-lg border border-[#E2E6E3] bg-white object-contain shadow-sm"
+                />
+              ) : (
+                <iframe
+                  title={previewDoc.label}
+                  src={getInlinePreviewUrl(previewDoc.url)}
+                  className="h-full w-full rounded-lg border border-[#E2E6E3] bg-white"
+                />
               )}
             </div>
           </div>
