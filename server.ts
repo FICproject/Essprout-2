@@ -14,6 +14,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function bootstrap() {
   const app = express();
+  app.set('trust proxy', 1);
   const apiApp = createApp();
 
   // Delegate API and health routes to the ESSPROUT Express backend
@@ -60,6 +61,11 @@ async function bootstrap() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
 
+    const hmrFor = (port: number) =>
+      process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true'
+        ? { port }
+        : false;
+
     const [employerVite, superAdminVite, candidateVite] = await Promise.all([
       createViteServer({
         root: portals.employer.dir,
@@ -67,7 +73,7 @@ async function bootstrap() {
         base: portals.employer.base,
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR !== 'true',
+          hmr: hmrFor(24679),
         },
         appType: 'spa',
       }),
@@ -77,7 +83,7 @@ async function bootstrap() {
         base: portals.superAdmin.base,
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR !== 'true',
+          hmr: hmrFor(24680),
         },
         appType: 'spa',
       }),
@@ -87,7 +93,7 @@ async function bootstrap() {
         base: portals.candidate.base,
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR !== 'true',
+          hmr: hmrFor(24678),
         },
         appType: 'spa',
       }),

@@ -28,6 +28,7 @@ import { errorHandler } from './middleware/error.middleware.js';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(attachRequestId);
   app.use(helmet());
