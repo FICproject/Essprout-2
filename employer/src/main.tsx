@@ -1222,7 +1222,7 @@ function App() {
   const isInternal = isInternalHrRole(user.role);
 
   return (
-    <BrowserRouter basename="/employer-portal">
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
       <DashboardLayout user={user} onLogout={handleLogout}>
         <Routes>
           <Route path="/" element={<Navigate to={defaultRoute} replace />} />

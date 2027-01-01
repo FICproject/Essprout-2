@@ -577,7 +577,7 @@ function SuperAdminApp() {
   }
 
   return (
-    <BrowserRouter basename="/super-admin">
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
       <AdminLayout user={user} onLogout={handleLogout}>
         <Routes>
           <Route path="/" element={<DashboardView />} />
