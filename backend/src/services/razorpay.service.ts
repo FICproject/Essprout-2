@@ -19,7 +19,7 @@ export async function createRazorpayOrder(input: CreateRazorpayOrderInput) {
   }
 
   const amountPaise = Math.round(input.amountINR * 100);
-  const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString('base64');
+  const auth = Buffer.from(`${env.RAZORPAY_KEY_ID.trim()}:${env.RAZORPAY_KEY_SECRET.trim()}`).toString('base64');
 
   const response = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
@@ -37,6 +37,11 @@ export async function createRazorpayOrder(input: CreateRazorpayOrderInput) {
 
   if (!response.ok) {
     const errText = await response.text();
+    if (response.status === 401) {
+      throw new Error(
+        'Razorpay authentication failed (401). Please verify that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your backend environment match the same active Razorpay key pair (no extra spaces or quotes) and redeploy.'
+      );
+    }
     throw new Error(`Razorpay order creation failed (${response.status}): ${errText}`);
   }
 

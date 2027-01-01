@@ -1,7 +1,14 @@
 import { createApiClient, type AuthSessionTokens } from '@essprout/api-client';
 import type { AuthUser } from '@essprout/types';
 
-export const API_URL = import.meta.env.VITE_API_URL || '/api/v1';
+function normalizeApiUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '/api/v1';
+  if (/\/api\/v\d+$/i.test(trimmed)) return trimmed;
+  return `${trimmed}/api/v1`;
+}
+
+export const API_URL = normalizeApiUrl(import.meta.env.VITE_API_URL);
 const STORAGE_KEY = 'essprout_super_admin_session';
 
 export function getSession(): AuthSessionTokens | null {
