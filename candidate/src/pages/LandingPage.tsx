@@ -264,7 +264,14 @@ export default function LandingPage() {
                 About Us
               </Link>
               <div className="my-1 border-t border-[#E2E6E3]" />
-              <a href="/employer-portal/" className="flex min-h-[44px] items-center rounded-lg px-3 text-[#2C4364] hover:bg-[#EAEFF5]">
+              <a
+                href={
+                  (import.meta.env.VITE_EMPLOYER_URL || '').trim()
+                    ? `${(import.meta.env.VITE_EMPLOYER_URL || '').trim().replace(/\/+$/, '')}/`
+                    : '/employer-portal/'
+                }
+                className="flex min-h-[44px] items-center rounded-lg px-3 text-[#2C4364] hover:bg-[#EAEFF5]"
+              >
                 Employer Portal
               </a>
             </div>

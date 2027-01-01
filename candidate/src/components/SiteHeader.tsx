@@ -115,7 +115,11 @@ export default function SiteHeader({ activePath, sticky = true }: SiteHeaderProp
             ))}
             <div className="my-1 border-t border-[#E2E6E3]" />
             <a
-              href="/employer-portal/"
+              href={
+                (import.meta.env.VITE_EMPLOYER_URL || '').trim()
+                  ? `${(import.meta.env.VITE_EMPLOYER_URL || '').trim().replace(/\/+$/, '')}/`
+                  : '/employer-portal/'
+              }
               className="flex min-h-[44px] items-center rounded-lg px-3 text-[#2C4364] transition hover:bg-[#EAEFF5]"
             >
               Employer Portal

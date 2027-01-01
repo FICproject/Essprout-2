@@ -5,7 +5,10 @@ import { formatINR } from '@essprout/utils';
 import { candidateApi, setSession } from '../lib/api';
 import { openRazorpayCheckout } from '../lib/razorpay';
 
-const EMPLOYER_PORTAL_URL = import.meta.env.VITE_EMPLOYER_URL || '/employer-portal';
+const rawEmployerUrl = (import.meta.env.VITE_EMPLOYER_URL || '').trim();
+const EMPLOYER_PORTAL_URL = rawEmployerUrl
+  ? `${rawEmployerUrl.replace(/\/+$/, '')}/`
+  : '/employer-portal/';
 
 const COMPANY_TYPES = [
   'Private Limited',
