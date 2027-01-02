@@ -14,7 +14,8 @@ import {
   IndianRupee,
   UserCheck,
 } from 'lucide-react';
-import { formatINR } from '@essprout/utils';
+import { Link } from 'react-router-dom';
+import { formatDateTimeIST, formatINR } from '@essprout/utils';
 import { adminApi } from '../lib/api';
 
 interface OverviewData {
@@ -48,6 +49,22 @@ interface OverviewData {
   collectedINR: number;
   pendingPaymentsINR: number;
   pendingPaymentOrders: number;
+  recentEmployerRequests?: Array<{
+    _id: string;
+    name: string;
+    email?: string;
+    verificationStatus?: string;
+    createdAt?: string;
+    ownerId?: { fullName?: string; email?: string };
+  }>;
+  recentCandidateRegistrations?: Array<{
+    _id: string;
+    fullName: string;
+    email: string;
+    phone?: string;
+    isVerified?: boolean;
+    createdAt?: string;
+  }>;
 }
 
 export function DashboardView() {
@@ -262,6 +279,127 @@ export function DashboardView() {
                     {formatINR(stats?.pendingPaymentsINR ?? 0)}
                   </span>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
+            {/* New Employer Registration Requests */}
+            <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                    <Building2 className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-serif text-base font-bold text-[#151515] sm:text-lg">
+                      New Employer Registration Requests
+                    </h2>
+                    <p className="text-[11px] text-[#5C6460]">
+                      Latest company registrations &amp; approval status
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to="/company-onboarding"
+                  className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#1E354D] hover:underline"
+                >
+                  View All →
+                </Link>
+              </div>
+              <div className="mt-4 divide-y divide-[#E2E6E3] text-xs">
+                {(stats?.recentEmployerRequests ?? []).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#E2E6E3] bg-[#F7F8F6] px-3 py-4 text-center text-[#5C6460]">
+                    No recent employer registration requests.
+                  </div>
+                ) : (
+                  (stats?.recentEmployerRequests ?? []).map((emp) => {
+                    const st = String(emp.verificationStatus || 'pending').toLowerCase();
+                    const badgeCls =
+                      st === 'approved'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : st === 'rejected' || st === 'suspended'
+                        ? 'border-red-200 bg-red-50 text-red-700'
+                        : 'border-amber-200 bg-amber-50 text-amber-800';
+                    return (
+                      <div key={emp._id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-[#151515]">{emp.name}</p>
+                          <p className="truncate text-[11px] text-[#5C6460]">
+                            {emp.ownerId?.fullName ? `${emp.ownerId.fullName} • ` : ''}
+                            {emp.email || emp.ownerId?.email || '—'}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${badgeCls}`}>
+                            {st.replace(/_/g, ' ')}
+                          </span>
+                          {emp.createdAt && (
+                            <span className="text-[10px] text-[#5C6460]">{formatDateTimeIST(emp.createdAt)}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* New Candidate Registrations */}
+            <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+                    <Users className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-serif text-base font-bold text-[#151515] sm:text-lg">
+                      New Candidate Registrations
+                    </h2>
+                    <p className="text-[11px] text-[#5C6460]">
+                      Most recently signed up candidates
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to="/candidates"
+                  className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#1E354D] hover:underline"
+                >
+                  View All →
+                </Link>
+              </div>
+              <div className="mt-4 divide-y divide-[#E2E6E3] text-xs">
+                {(stats?.recentCandidateRegistrations ?? []).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#E2E6E3] bg-[#F7F8F6] px-3 py-4 text-center text-[#5C6460]">
+                    No recent candidate registrations.
+                  </div>
+                ) : (
+                  (stats?.recentCandidateRegistrations ?? []).map((cand) => (
+                    <div key={cand._id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#151515]">{cand.fullName}</p>
+                        <p className="truncate text-[11px] text-[#5C6460]">
+                          {cand.email}
+                          {cand.phone ? ` • ${cand.phone}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            cand.isVerified
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {cand.isVerified ? 'Verified' : 'Unverified'}
+                        </span>
+                        {cand.createdAt && (
+                          <span className="text-[10px] text-[#5C6460]">{formatDateTimeIST(cand.createdAt)}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>

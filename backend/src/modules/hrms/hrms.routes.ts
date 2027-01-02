@@ -41,7 +41,11 @@ import {
 import type { RequestWithId } from '../../middleware/requestId.middleware.js';
 import { assertValidTransition } from '../../services/transition.service.js';
 import { recordAuditLog } from '../../services/audit.service.js';
-import { getEmployeeScopeFilter, getScopedInternalUserIds } from '../../services/rbac.service.js';
+import {
+  getAuthorizedCompanyBranchIds,
+  getEmployeeScopeFilter,
+  getScopedInternalUserIds,
+} from '../../services/rbac.service.js';
 import { dispatchNotification } from '../../services/notification.service.js';
 
 export const hrmsRouter = Router();
@@ -101,7 +105,12 @@ hrmsRouter.post(
 
 hrmsRouter.get('/teams', async (_req, res, next) => {
   try {
-    const items = await TeamModel.find({ isActive: true }).sort({ name: 1 }).lean();
+    const items = await TeamModel.find({ isActive: true })
+      .populate('leaderUserId', 'fullName email role')
+      .populate('branchId', 'name code')
+      .populate('departmentId', 'name code')
+      .sort({ name: 1 })
+      .lean();
     res.json({ success: true, message: 'Teams fetched', data: items });
   } catch (err) {
     next(err);
@@ -592,28 +601,85 @@ hrmsRouter.post(
   authorizeRoles('super_admin', 'admin', 'hr_head', 'recruitment_manager', 'hr_operations_manager', 'team_leader'),
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const parsed = hrmsTaskSchema.parse(req.body);
+      const bulkTaskSchema = hrmsTaskSchema
+        .omit({ assignedTo: true })
+        .extend({
+          assignedTo: z.string().min(1).optional(),
+          assignedToIds: z.array(z.string().min(1)).optional(),
+        });
+      const parsed = bulkTaskSchema.parse(req.body);
+      const targetIds = Array.from(
+        new Set([
+          ...(parsed.assignedTo ? [parsed.assignedTo] : []),
+          ...(parsed.assignedToIds ?? []),
+        ])
+      );
+      if (targetIds.length === 0) {
+        res.status(400).json({
+          success: false,
+          message: 'Please select at least one team member to assign this task.',
+        });
+        return;
+      }
+
       const scopedIds = await getScopedInternalUserIds(req.user!);
-      if (scopedIds !== null && !scopedIds.includes(parsed.assignedTo)) {
+      let allowedSet: Set<string> | null = scopedIds === null ? null : new Set(scopedIds);
+      if (allowedSet !== null && req.user!.companyId) {
+        const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user!);
+        const companyUserFilter: Record<string, unknown> = {
+          companyId: req.user!.companyId,
+          isDeleted: false,
+          isActive: true,
+        };
+        if (authorizedBranches !== null) {
+          companyUserFilter.$or = [
+            { branchId: { $in: authorizedBranches } },
+            { assignedBranchIds: { $in: authorizedBranches } },
+          ];
+        }
+        const companyMembers = await UserModel.find(companyUserFilter).select('_id').lean();
+        for (const m of companyMembers) {
+          allowedSet.add(m._id.toString());
+        }
+      }
+
+      if (allowedSet !== null && targetIds.some((id) => !allowedSet!.has(id))) {
         res.status(403).json({
           success: false,
           message: 'Forbidden: cannot assign tasks outside your organisational scope',
         });
         return;
       }
-      const task = await HrmsTask.create({
-        ...parsed,
-        dueDate: parsed.dueDate ? new Date(parsed.dueDate) : undefined,
-        assignedBy: req.user!.id,
+
+      const createdTasks = await Promise.all(
+        targetIds.map(async (assigneeId) => {
+          const task = await HrmsTask.create({
+            title: parsed.title,
+            description: parsed.description,
+            priority: parsed.priority,
+            assignedTo: assigneeId,
+            dueDate: parsed.dueDate ? new Date(parsed.dueDate) : undefined,
+            assignedBy: req.user!.id,
+          });
+          await dispatchNotification({
+            userId: assigneeId,
+            eventKey: 'HRMS_TASK_ASSIGNED',
+            title: 'New Task Assigned',
+            message: `Task assigned to you: ${task.title}`,
+            type: 'system',
+          });
+          return task;
+        })
+      );
+
+      res.status(201).json({
+        success: true,
+        message:
+          createdTasks.length === 1
+            ? 'Task assigned'
+            : `Task assigned to ${createdTasks.length} team members`,
+        data: createdTasks.length === 1 ? createdTasks[0] : createdTasks,
       });
-      await dispatchNotification({
-        userId: parsed.assignedTo,
-        eventKey: 'HRMS_TASK_ASSIGNED',
-        title: 'New Task Assigned',
-        message: `Task assigned to you: ${task.title}`,
-        type: 'system',
-      });
-      res.status(201).json({ success: true, message: 'Task assigned', data: task });
     } catch (err) {
       next(err);
     }

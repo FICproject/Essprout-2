@@ -324,28 +324,7 @@ function AdminLayout({
 }) {
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCounts, setSidebarCounts] = useState<{ companies?: number; candidates?: number }>({});
   const visibleItems = SIDEBAR_MODULES.filter((item) => hasPerm(user, item.permission));
-
-  useEffect(() => {
-    let active = true;
-    adminApi
-      .get('/admin/overview')
-      .then((res) => {
-        if (!active) return;
-        const d = res.data?.data;
-        if (d) {
-          setSidebarCounts({
-            companies: typeof d.totalCompanies === 'number' ? d.totalCompanies : undefined,
-            candidates: typeof d.totalCandidates === 'number' ? d.totalCandidates : undefined,
-          });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [location.pathname]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -356,15 +335,9 @@ function AdminLayout({
     };
   }, [mobileMenuOpen]);
 
-  const getBadgeCount = (id: string): number | undefined => {
-    if (id === 'companies') return sidebarCounts.companies;
-    if (id === 'candidates') return sidebarCounts.candidates;
-    return undefined;
-  };
-
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-full overflow-x-clip bg-[#F7F8F6] text-[#151515]">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between overflow-y-auto bg-[#1E354D] p-5 text-[#F6E8DA] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex">
+    <div className="flex min-h-[100dvh] w-full max-w-full overflow-x-clip bg-[#F7F8F6] text-[#151515] md:h-[100dvh] md:overflow-hidden">
+      <aside className="hidden h-full w-64 shrink-0 flex-col justify-between overflow-y-auto overscroll-contain bg-[#1E354D] p-5 text-[#F6E8DA] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex">
         <div>
           <Link to="/" className="flex items-center gap-2.5 px-2 text-lg font-bold text-[#F6E8DA]">
             <img
@@ -377,39 +350,27 @@ function AdminLayout({
           <nav className="mt-7 space-y-1">
             {visibleItems.map((item) => {
               const active = location.pathname === item.path;
-              const count = getBadgeCount(item.id);
               return (
                 <Link
                   key={item.id}
                   to={item.path}
-                  className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  className={`flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
                     active
                       ? 'bg-[#EED8C3] text-[#152638]'
                       : 'text-[#F6E8DA]/90 hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]'
                   }`}
                 >
                   <span className="truncate">{item.name}</span>
-                  {typeof count === 'number' && (
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                        active
-                          ? 'bg-[#1E354D] text-[#F6E8DA]'
-                          : 'bg-[#EED8C3]/20 text-[#F6E8DA]'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  )}
                 </Link>
               );
             })}
           </nav>
         </div>
 
-        <div className="mt-6 border-t border-[#EED8C3]/25 pt-4">
+        <div className="mt-6 border-t border-[#EED8C3]/20 pt-4">
           <button
             onClick={onLogout}
-            className="w-full rounded-lg border border-[#EED8C3]/30 px-3 py-2 text-center text-xs font-semibold text-[#F6E8DA]/90 transition hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]"
+            className="w-full rounded-lg px-3 py-2 text-center text-xs font-semibold text-[#F6E8DA]/90 transition hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]"
           >
             Logout
           </button>
@@ -452,39 +413,27 @@ function AdminLayout({
               <nav className="mt-6 space-y-1">
                 {visibleItems.map((item) => {
                   const active = location.pathname === item.path;
-                  const count = getBadgeCount(item.id);
                   return (
                     <Link
                       key={item.id}
                       to={item.path}
                       onClick={() => setMobileMenuOpen(false)}
-                      className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      className={`flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
                         active
                           ? 'bg-[#EED8C3] text-[#152638]'
                           : 'text-[#F6E8DA]/90 hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]'
                       }`}
                     >
                       <span className="truncate">{item.name}</span>
-                      {typeof count === 'number' && (
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                            active
-                              ? 'bg-[#1E354D] text-[#F6E8DA]'
-                              : 'bg-[#EED8C3]/20 text-[#F6E8DA]'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      )}
                     </Link>
                   );
                 })}
               </nav>
             </div>
-            <div className="mt-6 border-t border-[#EED8C3]/25 pt-4">
+            <div className="mt-6 border-t border-[#EED8C3]/20 pt-4">
               <button
                 onClick={onLogout}
-                className="w-full rounded-lg border border-[#EED8C3]/30 px-3 py-2 text-center text-xs font-semibold text-[#F6E8DA]/90 transition hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]"
+                className="w-full rounded-lg px-3 py-2 text-center text-xs font-semibold text-[#F6E8DA]/90 transition hover:bg-[#EED8C3]/15 hover:text-[#F6E8DA]"
               >
                 Logout
               </button>
@@ -493,7 +442,7 @@ function AdminLayout({
         </div>
       )}
 
-      <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-x-clip">
+      <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-x-clip md:h-full md:min-h-0">
         <header className="sticky top-0 z-40 flex w-full items-center justify-between gap-2 border-b border-[#E2E6E3] bg-white/95 px-4 py-3 backdrop-blur md:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -513,7 +462,7 @@ function AdminLayout({
             Logout
           </button>
         </header>
-        <main className="min-w-0 w-full max-w-full flex-1 overflow-x-clip p-4 sm:p-6 md:p-8">{children}</main>
+        <main className="min-w-0 w-full max-w-full flex-1 overflow-x-clip p-4 sm:p-6 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:p-8">{children}</main>
       </div>
     </div>
   );

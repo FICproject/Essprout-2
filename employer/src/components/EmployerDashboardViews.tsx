@@ -70,11 +70,11 @@ export function EmployerDashboardView() {
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
-            <p className="text-xs font-medium text-[#5C6460]">{s.label}</p>
-            <p className="mt-2 font-sans text-2xl font-bold text-[#151515]">{s.value}</p>
+          <div key={s.label} className="rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-5">
+            <p className="truncate text-[11px] font-medium text-[#5C6460] sm:text-xs">{s.label}</p>
+            <p className="mt-1 font-sans text-xl font-bold text-[#151515] tabular-nums sm:mt-2 sm:text-2xl">{s.value}</p>
           </div>
         ))}
       </div>
@@ -229,18 +229,29 @@ export function CompanyProfileView({
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  const currentYear = new Date().getFullYear();
+  const sanitizePhone10 = (raw: unknown): string => {
+    const digits = String(raw ?? '').replace(/\D/g, '');
+    if (digits.length > 10 && digits.startsWith('91')) return digits.slice(2, 12).slice(0, 10);
+    if (digits.length > 10 && digits.startsWith('0')) return digits.slice(1, 11).slice(0, 10);
+    return digits.slice(0, 10);
+  };
+  const sanitizePincode6 = (raw: unknown): string => String(raw ?? '').replace(/\D/g, '').slice(0, 6);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
   const load = () => {
     Promise.all([employerApi.get('/companies/me'), employerApi.get('/companies/documents')])
       .then(([cRes, dRes]) => {
         const c = cRes.data?.data;
         if (c) {
           setCompany(c);
+          const loadedYear = c.yearOfEstablishment ? String(c.yearOfEstablishment).replace(/\D/g, '').slice(0, 4) : '';
           setForm({
             name: c.name || '',
             legalName: c.legalName || c.name || '',
             displayName: c.displayName || c.name || '',
             email: c.email || '',
-            phone: c.phone || '',
+            phone: sanitizePhone10(c.phone),
             website: c.website || '',
             industry: c.industry || '',
             description: c.description || '',
@@ -249,11 +260,11 @@ export function CompanyProfileView({
             district: c.district || '',
             city: c.city || c.location || '',
             areaStreet: c.areaStreet || '',
-            pinCode: c.pinCode || '',
+            pinCode: sanitizePincode6(c.pinCode),
             address: c.address || '',
             location: c.location || '',
             businessType: c.businessType || '',
-            yearOfEstablishment: c.yearOfEstablishment ? String(c.yearOfEstablishment) : '',
+            yearOfEstablishment: loadedYear,
             size: c.size || '',
             totalEmployees: c.totalEmployees ? String(c.totalEmployees) : '',
             businessCategory: c.businessCategory || '',
@@ -266,8 +277,8 @@ export function CompanyProfileView({
             contactPersonName: c.contactPersonName || '',
             contactPersonDesignation: c.contactPersonDesignation || '',
             contactPersonEmail: c.contactPersonEmail || '',
-            contactPersonPhone: c.contactPersonPhone || '',
-            contactPersonAltPhone: c.contactPersonAltPhone || '',
+            contactPersonPhone: sanitizePhone10(c.contactPersonPhone),
+            contactPersonAltPhone: sanitizePhone10(c.contactPersonAltPhone),
             aboutCompany: c.aboutCompany || '',
             mission: c.mission || '',
             vision: c.vision || '',
@@ -314,6 +325,36 @@ export function CompanyProfileView({
   const savePayload = async (nextStep?: number, submit = false) => {
     setError('');
     setFeedback('');
+    const nextFieldErrors: Record<string, string> = {};
+    if (form.phone && !/^\d{10}$/.test(form.phone)) {
+      nextFieldErrors.phone = 'Mobile number must be exactly 10 digits.';
+    }
+    if (form.pinCode && !/^\d{6}$/.test(form.pinCode)) {
+      nextFieldErrors.pinCode = 'Pincode must be exactly 6 digits.';
+    }
+    if (form.yearOfEstablishment) {
+      const y = Number(form.yearOfEstablishment);
+      if (!/^\d{4}$/.test(form.yearOfEstablishment) || y < 1800 || y > currentYear) {
+        nextFieldErrors.yearOfEstablishment = `Enter a valid year between 1800 and ${currentYear}.`;
+      }
+    }
+    if (form.contactPersonPhone && !/^\d{10}$/.test(form.contactPersonPhone)) {
+      nextFieldErrors.contactPersonPhone = 'Contact phone number must be exactly 10 digits.';
+    }
+    if (form.contactPersonAltPhone && !/^\d{10}$/.test(form.contactPersonAltPhone)) {
+      nextFieldErrors.contactPersonAltPhone = 'Alternate contact number must be exactly 10 digits.';
+    }
+    setFieldErrors(nextFieldErrors);
+    const firstErrKey = Object.keys(nextFieldErrors)[0];
+    if (firstErrKey) {
+      setError(nextFieldErrors[firstErrKey]);
+      if (firstErrKey === 'phone') setStep(1);
+      else if (firstErrKey === 'pinCode') setStep(2);
+      else if (firstErrKey === 'yearOfEstablishment') setStep(3);
+      else if (firstErrKey === 'contactPersonPhone' || firstErrKey === 'contactPersonAltPhone') setStep(5);
+      return;
+    }
+
     const payload = {
       ...form,
       name: form.displayName || form.name || form.legalName,
@@ -450,7 +491,29 @@ export function CompanyProfileView({
               <input disabled={!isOwner} placeholder="Company Legal Name *" value={form.legalName} onChange={(e) => setForm({ ...form, legalName: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               <input disabled={!isOwner} placeholder="Company Display Name *" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               <input disabled={!isOwner} type="email" placeholder="Official Email *" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-              <input disabled={!isOwner} placeholder="Contact Number *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+              <div>
+                <input
+                  disabled={!isOwner}
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  pattern="[0-9]{10}"
+                  title="Enter exactly 10 digits"
+                  placeholder="Contact Number (10 digits) *"
+                  value={form.phone}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setForm({ ...form, phone: next });
+                    setFieldErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.phone;
+                      return copy;
+                    });
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-sm ${fieldErrors.phone ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'}`}
+                />
+                {fieldErrors.phone && <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.phone}</p>}
+              </div>
               <select disabled={!isOwner} value={form.industry} onChange={(e) => setForm({ ...form, industry: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
                 <option value="">Select Industry Type *</option>
                 {['IT & Software', 'Healthcare', 'Banking & Finance', 'Education', 'Manufacturing', 'Retail & E-commerce', 'Construction', 'Telecommunications', 'Hospitality', 'Other'].map((ind) => (
@@ -468,7 +531,29 @@ export function CompanyProfileView({
               <input disabled={!isOwner} placeholder="District *" value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               <input disabled={!isOwner} placeholder="City *" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               <input disabled={!isOwner} placeholder="Area / Street *" value={form.areaStreet} onChange={(e) => setForm({ ...form, areaStreet: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
-              <input disabled={!isOwner} placeholder="Pincode *" value={form.pinCode} onChange={(e) => setForm({ ...form, pinCode: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+              <div>
+                <input
+                  disabled={!isOwner}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  title="Enter exactly 6 digits"
+                  placeholder="Pincode (6 digits) *"
+                  value={form.pinCode}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setForm({ ...form, pinCode: next });
+                    setFieldErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.pinCode;
+                      return copy;
+                    });
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-sm ${fieldErrors.pinCode ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'}`}
+                />
+                {fieldErrors.pinCode && <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.pinCode}</p>}
+              </div>
               <textarea disabled={!isOwner} rows={2} placeholder="Full Company Address *" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2" />
             </>
           )}
@@ -480,16 +565,44 @@ export function CompanyProfileView({
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
-              <input
-                disabled={!isOwner}
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                placeholder="Year of Establishment *"
-                value={form.yearOfEstablishment}
-                onChange={(e) => setForm({ ...form, yearOfEstablishment: e.target.value.replace(/\D/g, '').slice(0, 4) })}
-                className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
-              />
+              <div>
+                <input
+                  disabled={!isOwner}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  title={`Enter a valid year between 1800 and ${currentYear}`}
+                  placeholder={`Year of Establishment (max ${currentYear}) *`}
+                  value={form.yearOfEstablishment}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    if (next.length === 4 && Number(next) > currentYear) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        yearOfEstablishment: `Year of establishment cannot be in the future (max ${currentYear}).`,
+                      }));
+                      return;
+                    }
+                    if (next.length === 4 && Number(next) < 1800) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        yearOfEstablishment: `Enter a valid year between 1800 and ${currentYear}.`,
+                      }));
+                    } else {
+                      setFieldErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy.yearOfEstablishment;
+                        return copy;
+                      });
+                    }
+                    setForm({ ...form, yearOfEstablishment: next });
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-sm ${fieldErrors.yearOfEstablishment ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'}`}
+                />
+                {fieldErrors.yearOfEstablishment && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.yearOfEstablishment}</p>
+                )}
+              </div>
               <select disabled={!isOwner} value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
                 <option value="">Company Size *</option>
                 {['1–10 Employees', '11–50 Employees', '51–200 Employees', '201–500 Employees', '500+ Employees'].map((s) => (
@@ -518,8 +631,56 @@ export function CompanyProfileView({
               <input disabled={isProfileLocked} placeholder="Contact Person Name *" value={form.contactPersonName} onChange={(e) => setForm({ ...form, contactPersonName: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460]" />
               <input disabled={isProfileLocked} placeholder="Designation *" value={form.contactPersonDesignation} onChange={(e) => setForm({ ...form, contactPersonDesignation: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460]" />
               <input disabled={isProfileLocked} type="email" placeholder="Official Email *" value={form.contactPersonEmail} onChange={(e) => setForm({ ...form, contactPersonEmail: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460]" />
-              <input disabled={isProfileLocked} placeholder="Contact Phone Number *" value={form.contactPersonPhone} onChange={(e) => setForm({ ...form, contactPersonPhone: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460]" />
-              <input disabled={isProfileLocked} placeholder="Alternate Contact Number (optional)" value={form.contactPersonAltPhone} onChange={(e) => setForm({ ...form, contactPersonAltPhone: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2 disabled:bg-[#F7F8F6] disabled:text-[#5C6460]" />
+              <div>
+                <input
+                  disabled={isProfileLocked}
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  pattern="[0-9]{10}"
+                  title="Enter exactly 10 digits"
+                  placeholder="Contact Phone Number (10 digits) *"
+                  value={form.contactPersonPhone}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setForm({ ...form, contactPersonPhone: next });
+                    setFieldErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.contactPersonPhone;
+                      return copy;
+                    });
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460] ${fieldErrors.contactPersonPhone ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'}`}
+                />
+                {fieldErrors.contactPersonPhone && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.contactPersonPhone}</p>
+                )}
+              </div>
+              <div className="sm:col-span-2">
+                <input
+                  disabled={isProfileLocked}
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  pattern="[0-9]{10}"
+                  title="Enter exactly 10 digits"
+                  placeholder="Alternate Contact Number (10 digits, optional)"
+                  value={form.contactPersonAltPhone}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setForm({ ...form, contactPersonAltPhone: next });
+                    setFieldErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.contactPersonAltPhone;
+                      return copy;
+                    });
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-sm disabled:bg-[#F7F8F6] disabled:text-[#5C6460] ${fieldErrors.contactPersonAltPhone ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'}`}
+                />
+                {fieldErrors.contactPersonAltPhone && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.contactPersonAltPhone}</p>
+                )}
+              </div>
             </>
           )}
           {step === 6 && (
@@ -678,8 +839,47 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
     setError('');
     setBranchModalError('');
     setFeedback('');
+    const aadhaar = branchForm.aadhaarNumber.replace(/\D/g, '');
+    const pan = branchForm.panNumber.trim().toUpperCase();
+    const gst = branchForm.gstNumber.trim().toUpperCase();
+    const cin = branchForm.cinNumber.trim().toUpperCase();
+    if (approvalStatus === 'pending_approval' || aadhaar) {
+      if (!/^\d{12}$/.test(aadhaar)) {
+        const msg = 'Aadhaar Number must be exactly 12 digits (e.g. 234567890123).';
+        setBranchModalError(msg);
+        return;
+      }
+    }
+    if (approvalStatus === 'pending_approval' || pan) {
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
+        const msg = 'PAN Number must be exactly 10 characters (e.g. ABCDE1234F).';
+        setBranchModalError(msg);
+        return;
+      }
+    }
+    if (approvalStatus === 'pending_approval' || gst) {
+      if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gst)) {
+        const msg = 'GSTIN must be exactly 15 characters (e.g. 33ABCDE1234F1Z5).';
+        setBranchModalError(msg);
+        return;
+      }
+    }
+    if (approvalStatus === 'pending_approval' || cin) {
+      if (!/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(cin)) {
+        const msg = 'CIN must be exactly 21 characters (e.g. U12345TN2020PTC123456).';
+        setBranchModalError(msg);
+        return;
+      }
+    }
     try {
-      await employerApi.post('/companies/branches', { ...branchForm, approvalStatus });
+      await employerApi.post('/companies/branches', {
+        ...branchForm,
+        aadhaarNumber: aadhaar,
+        panNumber: pan,
+        gstNumber: gst,
+        cinNumber: cin,
+        approvalStatus,
+      });
       setFeedback(
         approvalStatus === 'draft'
           ? `Branch "${branchForm.name}" saved as draft.`
@@ -887,7 +1087,95 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
         <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5 space-y-4">
           <h2 className="font-serif text-lg font-bold">Company Branches</h2>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Branch Cards */}
+        <div className="space-y-3 md:hidden">
+          {branches.length === 0 ? (
+            <p className="text-xs text-[#5C6460]">No branches created yet.</p>
+          ) : (
+            branches.map((b) => (
+              <div key={b._id} className="space-y-2.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#151515]">{b.name}</p>
+                    <p className="text-[11px] text-[#5C6460]">
+                      <span className="font-mono">{b.code}</span> • {b.location}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                      b.approvalStatus === 'approved'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : b.approvalStatus === 'rejected'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : b.approvalStatus === 'resubmission_required'
+                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {(b.approvalStatus || 'pending_approval').replace(/_/g, ' ')}
+                  </span>
+                </div>
+                {b.approvalStatus && b.approvalStatus !== 'approved' ? (
+                  <p className="text-[10px] text-[#5C6460]">
+                    HR Manager assignment available after Admin approval.
+                  </p>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#5C6460]">HR Manager</label>
+                    <select
+                      value={b.hrManagerId?._id ?? b.hrManagerId ?? ''}
+                      onChange={(e) => handleAssignManager(b._id, e.target.value)}
+                      className="w-full rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="" disabled hidden>Select HR Manager...</option>
+                      {hrManagers.map((m) => (
+                        <option key={m._id} value={m._id}>
+                          {m.fullName} ({m.email})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingBranch(b);
+                      setEditBranchForm({
+                        name: b.name || '',
+                        code: b.code || '',
+                        location: b.location || '',
+                      });
+                    }}
+                    className="rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#151515]"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBranchStatus(b)}
+                    className={`rounded-lg border bg-white px-3 py-1.5 text-[11px] font-semibold ${
+                      b.isActive === false
+                        ? 'border-[#2C4364]/40 text-[#1F3048]'
+                        : 'border-amber-300 text-amber-800'
+                    }`}
+                  >
+                    {b.isActive === false ? 'Activate' : 'Suspend'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBranch(b)}
+                    className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-red-700"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-[#E2E6E3] text-xs uppercase text-[#5C6460]">
@@ -1102,7 +1390,7 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#151515]">Owner&apos;s Aadhaar Number *</label>
-                <input required maxLength={12} inputMode="numeric" placeholder="12-digit Aadhaar Number" value={branchForm.aadhaarNumber} onChange={(e) => setBranchForm({ ...branchForm, aadhaarNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+                <input required maxLength={12} inputMode="numeric" pattern="\d{12}" title="Enter exactly 12 digits (e.g. 234567890123)" placeholder="e.g. 234567890123" value={branchForm.aadhaarNumber} onChange={(e) => setBranchForm({ ...branchForm, aadhaarNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#151515]">Company PAN Number *</label>
@@ -1110,11 +1398,11 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#151515]">GST Number *</label>
-                <input required maxLength={15} pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]" title="Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5)" placeholder="e.g. 29ABCDE1234F1Z5" value={branchForm.gstNumber} onChange={(e) => setBranchForm({ ...branchForm, gstNumber: e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 15) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+                <input required maxLength={15} pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]" title="Enter a valid 15-character GSTIN (e.g. 33ABCDE1234F1Z5)" placeholder="e.g. 33ABCDE1234F1Z5" value={branchForm.gstNumber} onChange={(e) => setBranchForm({ ...branchForm, gstNumber: e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 15) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-semibold text-[#151515]">Corporate Identification Number (CIN) *</label>
-                <input required maxLength={21} placeholder="21-character CIN" value={branchForm.cinNumber} onChange={(e) => setBranchForm({ ...branchForm, cinNumber: e.target.value.toUpperCase().slice(0, 21) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+                <input required maxLength={21} pattern="[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}" title="Enter a valid 21-character CIN (e.g. U12345TN2020PTC123456)" placeholder="e.g. U12345TN2020PTC123456" value={branchForm.cinNumber} onChange={(e) => setBranchForm({ ...branchForm, cinNumber: e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 21) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-semibold text-[#151515]">Complete Branch Address *</label>
@@ -1229,7 +1517,77 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
         </div>
       )}
 
-      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5 overflow-x-auto">
+      <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
+        {/* Mobile HR User Cards */}
+        <div className="space-y-3 md:hidden">
+          {(isCompanyOwner
+            ? users
+            : users.filter((u) => u.role !== 'recruitment_manager')
+          ).length === 0 ? (
+            <p className="text-xs text-[#5C6460]">No HR users added yet.</p>
+          ) : (
+            (isCompanyOwner
+              ? users
+              : users.filter((u) => u.role !== 'recruitment_manager')
+            ).map((u) => (
+              <div key={u._id} className="space-y-2.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#151515]">{u.fullName}</p>
+                    <p className="truncate text-[11px] text-[#5C6460]">{u.email}</p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      u.isActive
+                        ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border border-gray-200 bg-gray-100 text-gray-600'
+                    }`}
+                  >
+                    {u.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5C6460]">
+                  <span>
+                    <strong className="text-[#151515]">Role:</strong>{' '}
+                    {u.role === 'recruitment_manager' ? 'Branch HR Manager' : 'HR Employee'}
+                  </span>
+                  <span>
+                    <strong className="text-[#151515]">Branch:</strong>{' '}
+                    {u.assignedBranchIds?.length
+                      ? u.assignedBranchIds.map((b: any) => b.name || b).join(', ')
+                      : u.branchId?.name || 'Unassigned'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditHr(u)}
+                    className="rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-medium text-[#151515]"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleStatus(u)}
+                    className="rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-medium text-[#151515]"
+                  >
+                    {u.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteHr(u)}
+                    className="rounded-lg border border-red-200 bg-white px-3 py-1.5 font-medium text-red-600"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop HR User Table */}
+        <div className="hidden overflow-x-auto md:block">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-[#E2E6E3] text-xs uppercase text-[#5C6460]">
@@ -1287,6 +1645,7 @@ export function HrManagementView({ isCompanyOwner = true }: { isCompanyOwner?: b
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       {editingHrUser && (

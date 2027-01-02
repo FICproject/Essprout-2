@@ -187,6 +187,30 @@ notificationsRouter.get(
   }
 );
 
+notificationsRouter.delete(
+  '/delivery-logs/:id',
+  requirePermission(PERMISSIONS.MANAGE_PLATFORM),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const deleted = await DeliveryLogModel.findByIdAndDelete(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ success: false, message: 'Notification log not found' });
+        return;
+      }
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: 'NOTIFICATION_LOG_DELETED',
+        targetType: 'DeliveryLog',
+        targetId: String(req.params.id),
+        requestId: req.requestId,
+      });
+      res.json({ success: true, message: 'Notification deleted' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 notificationsRouter.post(
   '/broadcast',
   requirePermission(PERMISSIONS.MANAGE_PLATFORM),

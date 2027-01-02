@@ -12,7 +12,7 @@ export const pincodeSchema = z
   .regex(/^[1-9][0-9]{5}$/, 'Valid 6-digit Indian pincode is required');
 
 export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Valid email is required'),
+  email: z.string().trim().email('Valid email is required'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
@@ -24,8 +24,8 @@ export const registerSchema = z.object({
   role: z.enum(['candidate', 'company_owner']).default('candidate'),
   designation: z.enum(['Owner', 'Director', 'Founder', 'Managing Director', 'Authorised Representative', 'Other']).optional(),
   companyName: z.string().min(2).optional(),
-  termsAccepted: z.boolean().default(true),
-  privacyAccepted: z.boolean().default(true),
+  termsAccepted: z.boolean().default(false),
+  privacyAccepted: z.boolean().default(false),
   communicationConsent: z.boolean().default(false),
 });
 

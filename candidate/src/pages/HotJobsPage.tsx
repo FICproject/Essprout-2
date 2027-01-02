@@ -21,6 +21,12 @@ export default function HotJobsPage() {
   const user = getStoredUser();
 
   useEffect(() => {
+    if (!feedback) return;
+    const t = window.setTimeout(() => setFeedback(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [feedback]);
+
+  useEffect(() => {
     setLoading(true);
     candidateApi
       .get('/jobs', {

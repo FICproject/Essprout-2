@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { Payment } from '../../database/models/Payment.js';
 import {
   CreditAdjustmentHistory,
   PlanVersionHistory,
@@ -45,7 +46,7 @@ const pricingPlanSchema = z.object({
   gstPercent: z.number().min(0).max(100).default(18),
   currency: z.string().default('INR'),
   priceYearlyINR: z.number().min(0).optional(),
-  validityDays: z.number().min(1).default(30),
+  validityDays: z.number().min(0).default(30),
   startPolicy: z.string().default('On payment activation'),
   expiryPolicy: z.string().default('After validity duration'),
   renewalAvailable: z.boolean().default(true),
@@ -326,7 +327,60 @@ pricingRouter.get('/subscriptions', async (req, res, next) => {
       .populate('companyId', 'name email contactPhone')
       .sort({ createdAt: -1 })
       .lean();
-    res.json({ success: true, message: 'Subscriptions fetched', data: items });
+
+    const paymentIds = items.map((s) => s.paymentId).filter(Boolean);
+    const planCodes = Array.from(new Set(items.map((s) => s.planCode).filter(Boolean)));
+    const [payments, plans] = await Promise.all([
+      paymentIds.length
+        ? Payment.find({ _id: { $in: paymentIds } })
+            .select('amountINR status razorpayPaymentId razorpayOrderId invoiceNumber planName planCode billingCycle validityDays paidAt')
+            .lean()
+        : Promise.resolve([]),
+      planCodes.length
+        ? SubscriptionPlan.find({ code: { $in: planCodes } }).lean()
+        : Promise.resolve([]),
+    ]);
+    const payMap = new Map(payments.map((p) => [p._id.toString(), p]));
+    const planMap = new Map(plans.map((pl) => [pl.code, pl]));
+
+    const enriched = items.map((s) => {
+      const pay = s.paymentId ? payMap.get(s.paymentId.toString()) : undefined;
+      const plan = s.planCode ? planMap.get(s.planCode) : undefined;
+      const snapshot = {
+        name: s.planSnapshot?.name || pay?.planName || plan?.name || s.planCode,
+        category: s.planSnapshot?.category || plan?.category,
+        basePriceINR: s.planSnapshot?.basePriceINR ?? plan?.basePriceINR ?? pay?.amountINR ?? 0,
+        gstApplicable: s.planSnapshot?.gstApplicable ?? plan?.gstApplicable ?? false,
+        gstPercent: s.planSnapshot?.gstPercent ?? plan?.gstPercent ?? 0,
+        gstAmountINR: s.planSnapshot?.gstAmountINR ?? plan?.gstAmountINR ?? 0,
+        totalPriceINR: s.planSnapshot?.totalPriceINR ?? pay?.amountINR ?? plan?.totalPriceINR ?? 0,
+        validityDays: s.planSnapshot?.validityDays ?? pay?.validityDays ?? plan?.validityDays ?? 30,
+        features: s.planSnapshot?.features?.length ? s.planSnapshot.features : (plan?.features ?? []),
+      };
+      const credits = {
+        jobTotal: Number(s.credits?.jobTotal ?? plan?.credits?.jobCredits ?? 0),
+        jobUsed: Number(s.credits?.jobUsed ?? 0),
+        candidateViewTotal: Number(s.credits?.candidateViewTotal ?? plan?.credits?.candidateViews ?? 0),
+        candidateViewUsed: Number(s.credits?.candidateViewUsed ?? 0),
+        hotJobTotal: Number(s.credits?.hotJobTotal ?? plan?.credits?.hotJobCredits ?? 0),
+        hotJobUsed: Number(s.credits?.hotJobUsed ?? 0),
+        leadTotal: Number(s.credits?.leadTotal ?? plan?.credits?.leadCredits ?? 0),
+        leadUsed: Number(s.credits?.leadUsed ?? 0),
+      };
+      return {
+        ...s,
+        planSnapshot: snapshot,
+        credits,
+        amountINR: snapshot.totalPriceINR,
+        validityDays: snapshot.validityDays,
+        paymentStatus: s.paymentStatus || pay?.status || (s.razorpayPaymentId || pay?.razorpayPaymentId ? 'paid' : 'pending'),
+        invoiceNumber: s.invoiceNumber || pay?.invoiceNumber,
+        razorpayPaymentId: s.razorpayPaymentId || pay?.razorpayPaymentId,
+        razorpayOrderId: s.razorpayOrderId || pay?.razorpayOrderId,
+      };
+    });
+
+    res.json({ success: true, message: 'Subscriptions fetched', data: enriched });
   } catch (err) {
     next(err);
   }
@@ -342,14 +396,72 @@ pricingRouter.get('/subscriptions/:id', async (req, res, next) => {
       res.status(404).json({ success: false, message: 'Subscription not found' });
       return;
     }
-    const adjustments = await CreditAdjustmentHistory.find({ subscriptionId: sub._id })
-      .populate('adminId', 'fullName email')
-      .sort({ createdAt: -1 })
-      .lean();
+    const [adjustments, pay, plan] = await Promise.all([
+      CreditAdjustmentHistory.find({ subscriptionId: sub._id })
+        .populate('adminId', 'fullName email')
+        .sort({ createdAt: -1 })
+        .lean(),
+      sub.paymentId
+        ? Payment.findById(sub.paymentId).lean()
+        : Payment.findOne({
+            $or: [
+              ...(sub.razorpayPaymentId ? [{ razorpayPaymentId: sub.razorpayPaymentId }] : []),
+              ...(sub.razorpayOrderId ? [{ razorpayOrderId: sub.razorpayOrderId }] : []),
+            ],
+          }).lean(),
+      sub.planId
+        ? SubscriptionPlan.findById(sub.planId).lean()
+        : sub.planCode
+        ? SubscriptionPlan.findOne({ code: sub.planCode }).lean()
+        : Promise.resolve(null),
+    ]);
+
+    const snapshot = {
+      name: sub.planSnapshot?.name || pay?.planName || plan?.name || sub.planCode,
+      category: sub.planSnapshot?.category || plan?.category,
+      basePriceINR: sub.planSnapshot?.basePriceINR ?? plan?.basePriceINR ?? pay?.amountINR ?? 0,
+      gstApplicable: sub.planSnapshot?.gstApplicable ?? plan?.gstApplicable ?? false,
+      gstPercent: sub.planSnapshot?.gstPercent ?? plan?.gstPercent ?? 0,
+      gstAmountINR: sub.planSnapshot?.gstAmountINR ?? plan?.gstAmountINR ?? 0,
+      totalPriceINR: sub.planSnapshot?.totalPriceINR ?? pay?.amountINR ?? plan?.totalPriceINR ?? 0,
+      validityDays: sub.planSnapshot?.validityDays ?? pay?.validityDays ?? plan?.validityDays ?? 30,
+      features: sub.planSnapshot?.features?.length ? sub.planSnapshot.features : (plan?.features ?? []),
+    };
+    const credits = {
+      jobTotal: Number(sub.credits?.jobTotal ?? plan?.credits?.jobCredits ?? 0),
+      jobUsed: Number(sub.credits?.jobUsed ?? 0),
+      candidateViewTotal: Number(sub.credits?.candidateViewTotal ?? plan?.credits?.candidateViews ?? 0),
+      candidateViewUsed: Number(sub.credits?.candidateViewUsed ?? 0),
+      hotJobTotal: Number(sub.credits?.hotJobTotal ?? plan?.credits?.hotJobCredits ?? 0),
+      hotJobUsed: Number(sub.credits?.hotJobUsed ?? 0),
+      leadTotal: Number(sub.credits?.leadTotal ?? plan?.credits?.leadCredits ?? 0),
+      leadUsed: Number(sub.credits?.leadUsed ?? 0),
+    };
+
     res.json({
       success: true,
       message: 'Subscription details fetched',
-      data: { ...sub, creditAdjustments: adjustments },
+      data: {
+        ...sub,
+        planSnapshot: snapshot,
+        credits,
+        amountINR: snapshot.totalPriceINR,
+        validityDays: snapshot.validityDays,
+        paymentStatus: sub.paymentStatus || pay?.status || (sub.razorpayPaymentId || pay?.razorpayPaymentId ? 'paid' : 'pending'),
+        invoiceNumber: sub.invoiceNumber || pay?.invoiceNumber,
+        razorpayPaymentId: sub.razorpayPaymentId || pay?.razorpayPaymentId,
+        razorpayOrderId: sub.razorpayOrderId || pay?.razorpayOrderId,
+        startsAt: sub.startsAt || pay?.paidAt || (sub as { createdAt?: Date }).createdAt,
+        endsAt:
+          sub.endsAt ||
+          new Date(
+            new Date(
+              sub.startsAt || pay?.paidAt || (sub as { createdAt?: Date }).createdAt || Date.now()
+            ).getTime() +
+              snapshot.validityDays * 86400000
+          ),
+        creditAdjustments: adjustments,
+      },
     });
   } catch (err) {
     next(err);

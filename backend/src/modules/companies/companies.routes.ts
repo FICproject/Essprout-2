@@ -340,9 +340,51 @@ companiesRouter.put(
         return;
       }
 
+      const currentYear = new Date().getFullYear();
+      const rawPin = req.body?.pinCode;
+      if (rawPin !== undefined && String(rawPin).trim() !== '' && !/^\d{6}$/.test(String(rawPin).trim())) {
+        res.status(400).json({ success: false, message: 'Pincode must be exactly 6 digits.' });
+        return;
+      }
+      const rawYear = req.body?.yearOfEstablishment;
+      if (rawYear !== undefined && rawYear !== '' && rawYear !== null) {
+        const y = Number(rawYear);
+        if (!Number.isInteger(y) || y < 1800 || y > currentYear) {
+          res.status(400).json({
+            success: false,
+            message: `Year of establishment must be between 1800 and ${currentYear}.`,
+          });
+          return;
+        }
+      }
+      const rawContactPhone = req.body?.contactPersonPhone;
+      if (rawContactPhone !== undefined && String(rawContactPhone).trim() !== '') {
+        const digits = String(rawContactPhone).replace(/\D/g, '');
+        if (!/^\d{10}$/.test(digits)) {
+          res.status(400).json({ success: false, message: 'Contact person phone number must be exactly 10 digits.' });
+          return;
+        }
+      }
+      const rawAltPhone = req.body?.contactPersonAltPhone;
+      if (rawAltPhone !== undefined && String(rawAltPhone).trim() !== '') {
+        const digits = String(rawAltPhone).replace(/\D/g, '');
+        if (!/^\d{10}$/.test(digits)) {
+          res.status(400).json({ success: false, message: 'Alternate contact number must be exactly 10 digits.' });
+          return;
+        }
+      }
+
       const parsed = companyCreateSchema.partial().parse(req.body);
       const update: Record<string, unknown> = { ...parsed };
-      if (parsed.phone) update.phone = normalizeIndianPhone(parsed.phone);
+      if (parsed.phone) {
+        const normalized = normalizeIndianPhone(parsed.phone);
+        const last10 = normalized.replace(/\D/g, '').slice(-10);
+        if (!/^\d{10}$/.test(last10)) {
+          res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits.' });
+          return;
+        }
+        update.phone = last10;
+      }
 
       const company = await CompanyModel.findOneAndUpdate(
         { ownerId: req.user!.id, isDeleted: false },
@@ -446,35 +488,53 @@ companiesRouter.post(
       const parsed = branchInputSchema.parse(req.body);
       const targetStatus = parsed.approvalStatus === 'draft' ? 'draft' : 'pending_approval';
 
+      const AADHAAR_REGEX = /^\d{12}$/;
       const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
       const GST_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+      const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+      const normalizedAadhaar = parsed.aadhaarNumber?.replace(/\D/g, '').trim();
       const normalizedPan = parsed.panNumber?.trim().toUpperCase();
       const normalizedGst = parsed.gstNumber?.trim().toUpperCase();
+      const normalizedCin = parsed.cinNumber?.trim().toUpperCase();
 
+      if (normalizedAadhaar && !AADHAAR_REGEX.test(normalizedAadhaar)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid Aadhaar Number format. Expected exactly 12 digits (e.g. 234567890123).',
+        });
+        return;
+      }
       if (normalizedPan && !PAN_REGEX.test(normalizedPan)) {
         res.status(400).json({
           success: false,
-          message: 'Invalid Company PAN format. Expected format: ABCDE1234F (5 letters, 4 digits, 1 letter).',
+          message: 'Invalid Company PAN format. Expected exactly 10 characters (e.g. ABCDE1234F).',
         });
         return;
       }
       if (normalizedGst && !GST_REGEX.test(normalizedGst)) {
         res.status(400).json({
           success: false,
-          message: 'Invalid GST Number format. Expected a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5).',
+          message: 'Invalid GST Number format. Expected exactly 15 characters (e.g. 33ABCDE1234F1Z5).',
+        });
+        return;
+      }
+      if (normalizedCin && !CIN_REGEX.test(normalizedCin)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid CIN format. Expected exactly 21 characters (e.g. U12345TN2020PTC123456).',
         });
         return;
       }
 
       if (targetStatus === 'pending_approval') {
         const missing: string[] = [];
-        if (!parsed.aadhaarNumber?.trim()) missing.push("Owner's Aadhaar Number");
+        if (!normalizedAadhaar) missing.push("Owner's Aadhaar Number");
         if (!parsed.aadhaarDocUrl?.trim()) missing.push("Owner's Aadhaar Document");
         if (!normalizedPan) missing.push('Company PAN Number');
         if (!parsed.panDocUrl?.trim()) missing.push('Company PAN Document');
         if (!parsed.incorporationDocUrl?.trim()) missing.push('Certificate of Incorporation');
         if (!normalizedGst) missing.push('GST Number');
-        if (!parsed.cinNumber?.trim()) missing.push('CIN Number');
+        if (!normalizedCin) missing.push('CIN Number');
         if (!parsed.address?.trim()) missing.push('Complete Branch Address');
         if (missing.length > 0) {
           res.status(400).json({
@@ -489,9 +549,10 @@ companiesRouter.post(
       const branch = await CompanyBranchModel.create({
         ...parsed,
         code: parsed.code.toUpperCase(),
+        aadhaarNumber: normalizedAadhaar,
         panNumber: normalizedPan,
         gstNumber: normalizedGst,
-        cinNumber: parsed.cinNumber?.toUpperCase(),
+        cinNumber: normalizedCin,
         companyId: req.user.companyId,
         approvalStatus: targetStatus,
         submittedAt: targetStatus === 'pending_approval' ? now : undefined,
@@ -569,16 +630,28 @@ companiesRouter.patch(
       if (payload.code !== undefined) branch.code = payload.code.trim().toUpperCase();
       if (payload.location !== undefined) branch.location = payload.location.trim();
       if (payload.address !== undefined) branch.address = payload.address.trim();
-      if (payload.aadhaarNumber !== undefined) branch.aadhaarNumber = payload.aadhaarNumber.trim();
-      if (payload.aadhaarDocUrl !== undefined) branch.aadhaarDocUrl = payload.aadhaarDocUrl;
+      const AADHAAR_REGEX = /^\d{12}$/;
       const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
       const GST_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+      const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+      if (payload.aadhaarNumber !== undefined) {
+        const normalizedAadhaar = payload.aadhaarNumber.replace(/\D/g, '').trim();
+        if (normalizedAadhaar && !AADHAAR_REGEX.test(normalizedAadhaar)) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid Aadhaar Number format. Expected exactly 12 digits (e.g. 234567890123).',
+          });
+          return;
+        }
+        branch.aadhaarNumber = normalizedAadhaar;
+      }
+      if (payload.aadhaarDocUrl !== undefined) branch.aadhaarDocUrl = payload.aadhaarDocUrl;
       if (payload.panNumber !== undefined) {
         const normalizedPan = payload.panNumber.trim().toUpperCase();
         if (normalizedPan && !PAN_REGEX.test(normalizedPan)) {
           res.status(400).json({
             success: false,
-            message: 'Invalid Company PAN format. Expected format: ABCDE1234F (5 letters, 4 digits, 1 letter).',
+            message: 'Invalid Company PAN format. Expected exactly 10 characters (e.g. ABCDE1234F).',
           });
           return;
         }
@@ -592,13 +665,23 @@ companiesRouter.patch(
         if (normalizedGst && !GST_REGEX.test(normalizedGst)) {
           res.status(400).json({
             success: false,
-            message: 'Invalid GST Number format. Expected a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5).',
+            message: 'Invalid GST Number format. Expected exactly 15 characters (e.g. 33ABCDE1234F1Z5).',
           });
           return;
         }
         branch.gstNumber = normalizedGst;
       }
-      if (payload.cinNumber !== undefined) branch.cinNumber = payload.cinNumber.trim().toUpperCase();
+      if (payload.cinNumber !== undefined) {
+        const normalizedCin = payload.cinNumber.trim().toUpperCase();
+        if (normalizedCin && !CIN_REGEX.test(normalizedCin)) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid CIN format. Expected exactly 21 characters (e.g. U12345TN2020PTC123456).',
+          });
+          return;
+        }
+        branch.cinNumber = normalizedCin;
+      }
       if (payload.isActive !== undefined) branch.isActive = payload.isActive;
 
       if (payload.resubmit) {

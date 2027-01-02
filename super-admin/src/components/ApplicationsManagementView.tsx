@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, FileText, RotateCcw, Search, X } from 'lucide-react';
+import { Building2, Download, Eye, FileText, RotateCcw, Search, X } from 'lucide-react';
 import { adminApi } from '../lib/api';
+import {
+  downloadDocFile,
+  getPreviewBlobUrl,
+  isImageDocUrl,
+  isPdfDocUrl,
+  revokePreviewUrl,
+  type PreviewUrlResult,
+} from '../lib/docPreview';
 
 interface ApplicationRow {
   _id: string;
@@ -93,30 +101,58 @@ function getStatusBadgeClass(status: string): string {
 
 export function ApplicationsManagementView() {
   const [applications, setApplications] = useState<ApplicationRow[]>([]);
+  const [meta, setMeta] = useState<{ totalAll?: number; statusCounts?: Record<string, number> } | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<ApplicationRow | null>(null);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ label: string; url: string } | null>(null);
+  const [previewResolved, setPreviewResolved] = useState<PreviewUrlResult | null>(null);
 
-  const loadApplications = (overrideStatus?: string, overrideSearch?: string) => {
+  useEffect(() => {
+    if (!previewDoc?.url) {
+      setPreviewResolved(null);
+      return;
+    }
+    const next = getPreviewBlobUrl(previewDoc.url);
+    setPreviewResolved(next);
+    return () => revokePreviewUrl(next);
+  }, [previewDoc?.url]);
+
+  const loadApplications = (
+    overrideStatus?: string,
+    overrideSearch?: string,
+    overrideStartDate?: string,
+    overrideEndDate?: string
+  ) => {
     const nextStatus = overrideStatus ?? statusFilter;
     const nextSearch = overrideSearch ?? search;
+    const nextStart = overrideStartDate ?? startDate;
+    const nextEnd = overrideEndDate ?? endDate;
     setLoading(true);
     setError('');
     const params: Record<string, string> = {};
     if (nextStatus && nextStatus !== 'all') params.status = nextStatus;
     if (nextSearch.trim()) params.q = nextSearch.trim();
+    if (nextStart) params.startDate = nextStart;
+    if (nextEnd) params.endDate = nextEnd;
     adminApi
       .get('/admin/applications', { params })
-      .then((res) => setApplications(Array.isArray(res.data?.data) ? res.data.data : []))
+      .then((res) => {
+        setApplications(Array.isArray(res.data?.data) ? res.data.data : []);
+        if (res.data?.meta) setMeta(res.data.meta);
+      })
       .catch((err) => setError(err?.response?.data?.message || 'Failed to load applications.'))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     loadApplications();
-  }, [statusFilter]);
+  }, [statusFilter, startDate, endDate]);
 
   useEffect(() => {
     if (!selected) return;
@@ -130,7 +166,39 @@ export function ApplicationsManagementView() {
   const handleReset = () => {
     setSearch('');
     setStatusFilter('all');
-    loadApplications('all', '');
+    setStartDate('');
+    setEndDate('');
+    loadApplications('all', '', '', '');
+  };
+
+  const resolveResumeUrl = async (app: ApplicationRow): Promise<string | null> => {
+    const key = app.resumeKey?.trim();
+    if (!key) return null;
+    if (/^(data:|https?:\/\/|\/)/i.test(key)) return key;
+    const { data } = await adminApi.post('/storage/signed-download', { key });
+    return data?.data?.downloadUrl || data?.data?.url || null;
+  };
+
+  const handleResumeAction = async (app: ApplicationRow, mode: 'view' | 'download') => {
+    setResumeBusy(true);
+    setError('');
+    try {
+      const url = await resolveResumeUrl(app);
+      if (!url) {
+        setError('Resume file is unavailable for this application.');
+        return;
+      }
+      const label = app.resumeFileName || 'resume.pdf';
+      if (mode === 'view') {
+        setPreviewDoc({ label, url });
+      } else {
+        downloadDocFile(url, label);
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Could not access resume file.');
+    } finally {
+      setResumeBusy(false);
+    }
   };
 
   const visibleApps = applications.filter((a) => {
@@ -151,13 +219,25 @@ export function ApplicationsManagementView() {
       .some((val) => String(val).toLowerCase().includes(q));
   });
 
-  const stats = {
-    total: applications.length,
-    applied: applications.filter((a) => ['applied', 'under_review', 'screening'].includes(a.status)).length,
-    shortlisted: applications.filter((a) => ['shortlisted', 'interview_scheduled', 'interview_completed'].includes(a.status)).length,
-    selected: applications.filter((a) => ['selected', 'offer_released', 'offer_accepted', 'joined'].includes(a.status)).length,
-    withdrawnOrRejected: applications.filter((a) => ['withdrawn', 'rejected'].includes(a.status)).length,
-  };
+  const sc = meta?.statusCounts;
+  const sumKeys = (keys: string[]) =>
+    sc ? keys.reduce((acc, k) => acc + Number(sc[k] ?? 0), 0) : 0;
+
+  const stats = sc
+    ? {
+        total: Number(meta?.totalAll ?? Object.values(sc).reduce((a, b) => a + Number(b || 0), 0)),
+        applied: sumKeys(['applied', 'under_review', 'screening']),
+        shortlisted: sumKeys(['shortlisted', 'interview_scheduled', 'interview_completed']),
+        selected: sumKeys(['selected', 'offer_released', 'offer_accepted', 'joined']),
+        withdrawnOrRejected: sumKeys(['withdrawn', 'rejected']),
+      }
+    : {
+        total: applications.length,
+        applied: applications.filter((a) => ['applied', 'under_review', 'screening'].includes(a.status)).length,
+        shortlisted: applications.filter((a) => ['shortlisted', 'interview_scheduled', 'interview_completed'].includes(a.status)).length,
+        selected: applications.filter((a) => ['selected', 'offer_released', 'offer_accepted', 'joined'].includes(a.status)).length,
+        withdrawnOrRejected: applications.filter((a) => ['withdrawn', 'rejected'].includes(a.status)).length,
+      };
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-hidden sm:space-y-6">
@@ -200,8 +280,8 @@ export function ApplicationsManagementView() {
       )}
 
       <div className="w-full min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
-          <div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto_auto_auto] lg:items-end">
+          <div className="sm:col-span-2 lg:col-span-1">
             <label htmlFor="app-search" className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[#5C6460]">
               Search Applications
             </label>
@@ -240,11 +320,35 @@ export function ApplicationsManagementView() {
               <option value="withdrawn">Withdrawn</option>
             </select>
           </div>
-          <div className="flex items-center gap-2">
+          <div>
+            <label htmlFor="app-start-date" className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[#5C6460]">
+              From Date
+            </label>
+            <input
+              id="app-start-date"
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="app-end-date" className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-[#5C6460]">
+              To Date
+            </label>
+            <input
+              id="app-end-date"
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm focus:border-[#1E354D] focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E2E6E3] px-4 py-2 text-sm font-medium text-[#151515] hover:border-[#1E354D] sm:flex-none"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E2E6E3] px-4 py-2 text-sm font-medium text-[#151515] hover:border-[#1E354D] lg:flex-none"
             >
               <RotateCcw className="h-3.5 w-3.5" /> Reset
             </button>
@@ -446,11 +550,33 @@ export function ApplicationsManagementView() {
               </div>
 
               {(selected.resumeFileName || selected.resumeKey) && (
-                <div className="flex items-center gap-2 rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2.5">
-                  <FileText className="h-4 w-4 shrink-0 text-[#1E354D]" />
-                  <span className="truncate font-medium text-[#151515]">
-                    Resume: {selected.resumeFileName || selected.resumeKey}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E6E3] bg-white px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-[#1E354D]" />
+                    <span className="truncate font-medium text-[#151515]">
+                      Resume: {selected.resumeFileName || selected.resumeKey}
+                    </span>
+                  </div>
+                  {selected.resumeKey && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={resumeBusy}
+                        onClick={() => handleResumeAction(selected, 'view')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#1E354D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#152638] disabled:opacity-50"
+                      >
+                        <Eye className="h-3 w-3" /> View
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resumeBusy}
+                        onClick={() => handleResumeAction(selected, 'download')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E354D] hover:border-[#1E354D] disabled:opacity-50"
+                      >
+                        <Download className="h-3 w-3" /> Download
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -499,6 +625,68 @@ export function ApplicationsManagementView() {
                 <div className="rounded-xl border border-[#E2E6E3] bg-white p-3.5">
                   <p className="mb-1 font-bold uppercase tracking-wide text-[#5C6460]">Cover Note</p>
                   <p className="whitespace-pre-line text-[#151515]">{selected.coverNote}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-6"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="flex h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E6E3] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6E3] px-4 py-3 sm:px-5">
+              <h3 className="truncate font-serif text-base font-bold text-[#151515] sm:text-lg">
+                {previewDoc.label}
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadDocFile(previewDoc.url, previewDoc.label)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#1E354D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#152638]"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs font-semibold text-[#5C6460] hover:bg-[#F7F8F6]"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F7F8F6] p-3 sm:p-4">
+              {!previewResolved?.url ? (
+                <p className="text-xs text-[#5C6460]">Preparing preview...</p>
+              ) : isImageDocUrl(previewDoc.url, previewDoc.label) ? (
+                <img
+                  src={previewResolved.url}
+                  alt={previewDoc.label}
+                  className="max-h-full max-w-full rounded-lg border border-[#E2E6E3] bg-white object-contain shadow-sm"
+                />
+              ) : isPdfDocUrl(previewDoc.url, previewDoc.label) ? (
+                <iframe
+                  title={previewDoc.label}
+                  src={previewResolved.url}
+                  className="h-full w-full rounded-lg border border-[#E2E6E3] bg-white"
+                />
+              ) : (
+                <div className="max-w-md space-y-3 rounded-xl border border-[#E2E6E3] bg-white p-6 text-center text-xs text-[#5C6460]">
+                  <p>Inline preview is not available for this file type. Use Download to inspect it.</p>
+                  <button
+                    type="button"
+                    onClick={() => downloadDocFile(previewDoc.url, previewDoc.label)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E354D] px-4 py-2 font-semibold text-white hover:bg-[#152638]"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download Resume
+                  </button>
                 </div>
               )}
             </div>

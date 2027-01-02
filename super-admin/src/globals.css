@@ -19,6 +19,12 @@ body {
   font-family: var(--font-sans);
   background-color: #F7F8F6;
   color: #151515;
+  overscroll-behavior-y: none;
+}
+
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
 }
 
 table th,

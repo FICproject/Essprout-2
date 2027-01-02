@@ -8,6 +8,7 @@ import { ConfigMasterModel, WorkflowDefinitionModel, type IConfigMaster, type IW
 import { ServiceCatalogueModel } from '../database/models/Finance.js';
 import { NotificationTemplateModel } from '../database/models/Notifications.js';
 import { LocationModel } from '../database/models/Location.js';
+import { PlanVersionHistory, SubscriptionPlan } from '../database/models/Subscription.js';
 
 export const BASELINE_ROLES: Array<{ code: UserRole; name: string; description: string }> = [
   { code: 'super_admin', name: 'Super Admin', description: 'Full platform governance and oversight' },
@@ -286,5 +287,121 @@ export async function seedBaselineRbacAndMasterData(): Promise<void> {
       },
       { upsert: true }
     );
+  }
+
+  // 9. Seed Candidate Plans (Free Registration & Premium Registration)
+  const freePlanSeed = {
+    code: 'candidate_free',
+    name: 'Free Registration',
+    audience: 'candidate' as const,
+    category: 'candidate' as const,
+    shortDescription: 'Free account registration to search and apply for verified jobs.',
+    detailedDescription: 'Essential job seeker registration — always free to apply and interview.',
+    displayOrder: 1,
+    icon: 'sparkles',
+    isFeatured: false,
+    isPopular: false,
+    basePriceINR: 0,
+    gstApplicable: false,
+    gstPercent: 0,
+    gstAmountINR: 0,
+    totalPriceINR: 0,
+    currency: 'INR',
+    priceMonthlyINR: 0,
+    priceYearlyINR: 0,
+    validityDays: 0,
+    startPolicy: 'Immediate on registration',
+    expiryPolicy: 'No expiry',
+    renewalAvailable: false,
+    features: [
+      'Free Account Creation',
+      'Resume Upload + Profile Creation',
+      'Job Searching / Browsing',
+      'Job Application',
+      'Recruiter Coordination',
+      'Job Interview',
+    ],
+    status: 'published' as const,
+    availableForPurchase: true,
+    displayOnPricingPage: true,
+    isActive: true,
+    version: 1,
+  };
+
+  await SubscriptionPlan.updateOne(
+    { code: 'candidate_free' },
+    { $setOnInsert: freePlanSeed },
+    { upsert: true }
+  );
+
+  const premiumPlanSeed = {
+    code: 'candidate_premium',
+    name: 'Premium Registration',
+    audience: 'candidate' as const,
+    category: 'candidate' as const,
+    shortDescription: 'Priority job seeker package with resume writing, mock interview, and confirmed job interviews.',
+    detailedDescription: 'Fees = ₹299 + ₹54 (GST) = ₹353 | Validity = 60 Days.',
+    displayOrder: 2,
+    icon: 'sparkles',
+    isFeatured: true,
+    isPopular: true,
+    basePriceINR: 299,
+    gstApplicable: true,
+    gstPercent: 18,
+    gstAmountINR: 54,
+    totalPriceINR: 353,
+    currency: 'INR',
+    priceMonthlyINR: 353,
+    priceYearlyINR: 3530,
+    validityDays: 60,
+    startPolicy: 'On payment activation',
+    expiryPolicy: '60 days from activation',
+    renewalAvailable: true,
+    features: [
+      'Professional Resume Writing',
+      'Premium Resume Display',
+      'Priority Applicant',
+      'Recruiter Connection',
+      'Mock Interview',
+      'Confirmed Job Interview (Freshers/Entry Level - Minimum 2 Interviews in 60 Days; 1+ Years Experienced - Minimum 1 Interview in 60 Days)',
+    ],
+    status: 'published' as const,
+    availableForPurchase: true,
+    displayOnPricingPage: true,
+    isActive: true,
+  };
+
+  const existingPrem = await SubscriptionPlan.findOne({ code: 'candidate_premium' });
+  const alreadyMigrated = await PlanVersionHistory.exists({
+    planCode: 'candidate_premium',
+    reason: 'candidate_plans_60d_gst_seed',
+  });
+
+  if (!existingPrem) {
+    const created = await SubscriptionPlan.create({ ...premiumPlanSeed, version: 1 });
+    await PlanVersionHistory.create({
+      planId: created._id,
+      planCode: created.code,
+      version: 1,
+      action: 'PLAN_CREATED',
+      newValues: created.toObject(),
+      reason: 'candidate_plans_60d_gst_seed',
+    });
+  } else if (!alreadyMigrated) {
+    const prevValues = existingPrem.toObject();
+    Object.assign(existingPrem, {
+      ...premiumPlanSeed,
+      version: (existingPrem.version ?? 1) + 1,
+    });
+    await existingPrem.save();
+    await PlanVersionHistory.create({
+      planId: existingPrem._id,
+      planCode: existingPrem.code,
+      version: existingPrem.version,
+      action: 'PLAN_UPDATED',
+      previousValues: prevValues,
+      newValues: existingPrem.toObject(),
+      reason: 'candidate_plans_60d_gst_seed',
+    });
   }
 }

@@ -65,11 +65,44 @@ export default function SubscriptionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [premiumPlan, setPremiumPlan] = useState<{
+    _id?: string;
+    code?: string;
+    name?: string;
+    basePriceINR?: number;
+    gstApplicable?: boolean;
+    gstPercent?: number;
+    gstAmountINR?: number;
+    totalPriceINR?: number;
+    validityDays?: number;
+    features?: string[];
+  } | null>(null);
   const user = getStoredUser();
+
+  const premBase = Number(premiumPlan?.basePriceINR ?? 299);
+  const premGstApplicable = premiumPlan ? Boolean(premiumPlan.gstApplicable) : true;
+  const premGstPct = Number(premiumPlan?.gstPercent ?? 18);
+  const premGst = premGstApplicable
+    ? Number(premiumPlan?.gstAmountINR ?? Math.round((premBase * premGstPct) / 100))
+    : 0;
+  const premTotal = Number(premiumPlan?.totalPriceINR ?? premBase + premGst);
+  const premDays = Number(premiumPlan?.validityDays ?? 60);
+  const premName = premiumPlan?.name || 'Premium Registration';
+  const premFeatures =
+    Array.isArray(premiumPlan?.features) && premiumPlan.features.length > 0
+      ? premiumPlan.features
+      : [
+          'Professional Resume Writing',
+          'Premium Resume Display',
+          'Priority Applicant',
+          'Recruiter Connection',
+          'Mock Interview',
+          'Confirmed Job Interview (Freshers/Entry Level - Minimum 2 Interviews in 60 Days; 1+ Years Experienced - Minimum 1 Interview in 60 Days)',
+        ];
 
   useEffect(() => {
     if (!statusBanner) return;
-    const t = window.setTimeout(() => setStatusBanner(null), 5000);
+    const t = window.setTimeout(() => setStatusBanner(null), 2500);
     return () => window.clearTimeout(t);
   }, [statusBanner]);
 
@@ -108,11 +141,20 @@ export default function SubscriptionsPage() {
   useEffect(() => {
     Promise.all([
       candidateApi.get('/payments/career-services/catalog'),
+      candidateApi.get('/payments/plans?audience=candidate').catch(() => null),
       user ? candidateApi.get('/payments/me').catch(() => null) : Promise.resolve(null),
       user ? candidateApi.get('/candidates/me').catch(() => null) : Promise.resolve(null),
     ])
-      .then(([catRes, meRes, profileRes]) => {
+      .then(([catRes, plansRes, meRes, profileRes]) => {
         setCatalog(catRes.data?.data ?? []);
+        const candPlans = Array.isArray(plansRes?.data?.data) ? plansRes.data.data : [];
+        const matchedPrem =
+          candPlans.find((p: { code?: string }) => p.code === 'candidate_premium') ||
+          candPlans.find((p: { totalPriceINR?: number; basePriceINR?: number }) =>
+            Number(p.totalPriceINR ?? p.basePriceINR ?? 0) > 0
+          ) ||
+          null;
+        if (matchedPrem) setPremiumPlan(matchedPrem);
         const meData = meRes?.data?.data;
         setOrders(meData?.serviceOrders ?? []);
         const pData = profileRes?.data?.data;
@@ -125,10 +167,10 @@ export default function SubscriptionsPage() {
           (activeFromList
             ? {
                 planCode: activeFromList.planCode,
-                planName: activeFromList.planSnapshot?.name || 'Candidate Premium',
+                planName: activeFromList.planSnapshot?.name || 'Premium Registration',
                 status: activeFromList.status,
-                amountINR: activeFromList.planSnapshot?.totalPriceINR ?? 299,
-                billingCycle: activeFromList.billingCycle || 'monthly',
+                amountINR: activeFromList.planSnapshot?.totalPriceINR ?? 353,
+                billingCycle: activeFromList.billingCycle || '60 days',
                 startsAt: activeFromList.startsAt,
                 endsAt: activeFromList.endsAt,
                 invoiceNumber: activeFromList.invoiceNumber,
@@ -196,13 +238,14 @@ export default function SubscriptionsPage() {
       const rzpOrderRes = await candidateApi.post('/payments/razorpay/order', {
         amountINR,
         purpose,
-        planCode: purpose === 'candidate_premium' ? 'candidate_premium' : serviceType,
+        planId: purpose === 'candidate_premium' ? premiumPlan?._id : undefined,
+        planCode: purpose === 'candidate_premium' ? premiumPlan?.code || 'candidate_premium' : serviceType,
         planName:
           purpose === 'candidate_premium'
-            ? 'Candidate Premium'
+            ? premName
             : serviceItem?.title || serviceType,
         billingCycle: purpose === 'candidate_premium' ? 'monthly' : 'one_time',
-        validityDays: purpose === 'candidate_premium' ? 30 : undefined,
+        validityDays: purpose === 'candidate_premium' ? premDays : undefined,
         serviceType,
         termsAccepted: true,
         idempotencyKey,
@@ -223,7 +266,7 @@ export default function SubscriptionsPage() {
         amountPaise: rzpOrder.amount || Math.round(amountINR * 100),
         description:
           purpose === 'candidate_premium'
-            ? 'ESSPROUT Candidate Premium'
+            ? `ESSPROUT ${premName} (${premDays} Days)`
             : `Career Service: ${serviceItem?.title || serviceType || 'Service'}`,
         prefill: {
           name: user.fullName,
@@ -243,12 +286,12 @@ export default function SubscriptionsPage() {
             if (purpose === 'candidate_premium') {
               setIsPremiumActive(true);
               setActiveSub((prev) => ({
-                planName: 'Candidate Premium',
+                planName: premName,
                 status: 'active',
                 amountINR,
-                billingCycle: 'monthly',
+                billingCycle: `${premDays} days`,
                 startsAt: new Date().toISOString(),
-                endsAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+                endsAt: new Date(Date.now() + premDays * 86400000).toISOString(),
                 razorpayPaymentId: resp.razorpay_payment_id,
                 ...prev,
               }));
@@ -344,15 +387,20 @@ export default function SubscriptionsPage() {
                     </span>
                   ) : null}
                   <h2 className="font-serif text-2xl font-bold">
-                    {activeSub?.planName || 'Candidate Premium'}
+                    {activeSub?.planName || premName}
                   </h2>
                   <p className="mt-1 text-sm text-[#5C6460]">
-                    Priority profile visibility, instant job alerts, and application insights.
+                    Validity: {premDays} Days • Professional resume writing, mock interview &amp; confirmed interviews.
                   </p>
                 </div>
                 <div className="text-left sm:text-right">
-                  <p className="text-2xl font-bold">
-                    {formatINR(activeSub?.amountINR ?? 299)} / {activeSub?.billingCycle || 'month'}
+                  <p className="text-2xl font-bold tabular-nums">
+                    {formatINR(activeSub?.amountINR ?? premTotal)}
+                  </p>
+                  <p className="text-xs text-[#5C6460] tabular-nums">
+                    {premGstApplicable && premGst > 0
+                      ? `${formatINR(premBase)} + ${formatINR(premGst)} (GST) = ${formatINR(premTotal)} • ${premDays} Days`
+                      : `Validity: ${premDays} Days`}
                   </p>
                   {isPremiumActive ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
@@ -375,14 +423,23 @@ export default function SubscriptionsPage() {
                     <button
                       type="button"
                       disabled={busyKey !== null}
-                      onClick={() => handleOrder('candidate_premium', 299)}
+                      onClick={() => handleOrder('candidate_premium', premTotal)}
                       className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C] disabled:opacity-60"
                     >
-                      {busyKey === 'candidate_premium' ? 'Opening checkout...' : 'Upgrade to Premium'}
+                      {busyKey === 'candidate_premium' ? 'Opening checkout...' : `Upgrade to ${premName}`}
                     </button>
                   )}
                 </div>
               </div>
+
+              <ul className="mt-4 grid gap-2 border-t border-[#079B55]/20 pt-4 text-xs text-[#151515] sm:grid-cols-2">
+                {premFeatures.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#079B55]" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
 
               {isPremiumActive && (
                 <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#079B55]/20 pt-4 text-xs sm:grid-cols-3">
@@ -395,7 +452,7 @@ export default function SubscriptionsPage() {
                   <div>
                     <p className="text-[#5C6460]">Valid Until</p>
                     <p className="mt-0.5 font-semibold text-[#151515]">
-                      {activeSub?.endsAt ? formatDate(activeSub.endsAt) : '30 days from purchase'}
+                      {activeSub?.endsAt ? formatDate(activeSub.endsAt) : `${premDays} days from purchase`}
                       {remainingDays !== null ? (
                         <span className="ml-1 font-normal text-[#056B3C]">({remainingDays}d left)</span>
                       ) : null}

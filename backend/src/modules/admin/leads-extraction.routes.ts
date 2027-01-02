@@ -60,15 +60,17 @@ async function getActiveLeadSubscription(companyId?: string, userId?: string) {
     $or: [
       { 'credits.leadTotal': { $gt: 0 } },
       { 'credits.candidateViewTotal': { $gt: 0 } },
-      { 'planSnapshot.category': { $in: ['candidate_access', 'combo'] } },
     ],
   }).sort({ endsAt: -1 });
-  if (eligible.length > 0) {
+  const withPositiveLeadCredits = eligible.filter(
+    (s) => getEffectiveLeadCredits(s).purchased > 0
+  );
+  if (withPositiveLeadCredits.length > 0) {
     // Prefer subscription with highest remaining credits
-    eligible.sort(
+    withPositiveLeadCredits.sort(
       (a, b) => getEffectiveLeadCredits(b).remaining - getEffectiveLeadCredits(a).remaining
     );
-    return eligible[0];
+    return withPositiveLeadCredits[0];
   }
   return null;
 }

@@ -123,6 +123,8 @@ adminRouter.get('/overview', async (req, res, next) => {
       pendingPaymentsAgg,
       employerPaidPaymentsAgg,
       invoicesAgg,
+      recentEmployerRequests,
+      recentCandidateRegistrations,
     ] = await Promise.all([
       CompanyModel.countDocuments(companyFilter),
       CompanyModel.countDocuments({ ...companyFilter, verificationStatus: 'approved' }),
@@ -187,6 +189,17 @@ adminRouter.get('/overview', async (req, res, next) => {
           },
         },
       ]),
+      CompanyModel.find({ isDeleted: { $ne: true } })
+        .select('name email verificationStatus createdAt ownerId')
+        .populate('ownerId', 'fullName email')
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .lean(),
+      UserModel.find({ role: 'candidate', isDeleted: false })
+        .select('fullName email phone isVerified createdAt')
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .lean(),
     ]);
 
     const pipelineByStage = pipelineByStageAgg.reduce<Record<string, number>>((acc, cur) => {
@@ -235,6 +248,8 @@ adminRouter.get('/overview', async (req, res, next) => {
         collectedINR,
         pendingPaymentsINR: Math.max(invoiceTotal - invoiceCollected, pendingOrdersTotal),
         pendingPaymentOrders: pendingPaymentsCount,
+        recentEmployerRequests,
+        recentCandidateRegistrations,
       },
     });
   } catch (err) {
@@ -1017,7 +1032,7 @@ adminRouter.get('/candidates/:id/details', async (req, res, next) => {
       return;
     }
 
-    const [profile, subscription, applications] = await Promise.all([
+    const [profile, rawSubscription, applications] = await Promise.all([
       CandidateProfile.findOne({ userId: user._id }).lean(),
       Subscription.findOne({ userId: user._id }).sort({ createdAt: -1 }).lean(),
       ApplicationModel.find({ candidateId: user._id })
@@ -1029,14 +1044,64 @@ adminRouter.get('/candidates/:id/details', async (req, res, next) => {
         .lean(),
     ]);
 
+    let subscription: any = rawSubscription;
+    if (!subscription || !subscription.startsAt || !subscription.endsAt) {
+      const paidCandidatePayment = await Payment.findOne({
+        userId: user._id,
+        purpose: 'candidate_premium',
+        status: 'paid',
+      })
+        .sort({ paidAt: -1, createdAt: -1 })
+        .lean();
+      if (paidCandidatePayment) {
+        const startsAt = paidCandidatePayment.paidAt || paidCandidatePayment.createdAt || new Date();
+        const validityDays = paidCandidatePayment.validityDays || 60;
+        const endsAt = new Date(new Date(startsAt).getTime() + validityDays * 86400000);
+        subscription = {
+          ...(subscription || {}),
+          planName:
+            subscription?.planSnapshot?.name ||
+            paidCandidatePayment.planName ||
+            subscription?.planCode ||
+            paidCandidatePayment.planCode ||
+            'Premium Registration',
+          planCode: subscription?.planCode || paidCandidatePayment.planCode || 'candidate_premium',
+          startsAt: subscription?.startsAt || startsAt,
+          endsAt: subscription?.endsAt || endsAt,
+          paymentStatus: 'paid',
+        };
+      }
+    } else if (subscription && !subscription.planName && subscription.planSnapshot?.name) {
+      subscription = { ...subscription, planName: subscription.planSnapshot.name };
+    }
+
+    let enrichedProfile: any = profile;
+    if (profile && Array.isArray(profile.resumes) && profile.resumes.length > 0) {
+      enrichedProfile = {
+        ...profile,
+        resumes: profile.resumes.map((r: any) => {
+          const rawKey = r?.s3Key || r?.key;
+          if (!r?.url && rawKey && typeof rawKey === 'string') {
+            try {
+              const signed = createSignedObjectUrl(rawKey, 'GET', 600);
+              return { ...r, url: signed.url };
+            } catch {
+              return r;
+            }
+          }
+          return r;
+        }),
+      };
+    }
+
     res.json({
       success: true,
       message: 'Candidate details fetched',
       data: {
         user,
-        profile,
+        profile: enrichedProfile,
         subscription,
-        planType: profile?.isPremium ? 'Paid' : 'Free',
+        planType: profile?.isPremium || subscription?.paymentStatus === 'paid' ? 'Paid' : 'Free',
         applications,
       },
     });
@@ -1334,13 +1399,59 @@ adminRouter.post('/plans', async (req: AuthenticatedRequest & RequestWithId, res
 
 adminRouter.get('/audit-logs', async (req, res, next) => {
   try {
-    const { q, action, targetType, page = '1', limit = '25' } = req.query;
+    const { q, action, targetType, startDate, endDate, page = '1', limit = '25' } = req.query;
     const filter: Record<string, unknown> = {};
-    if (action) filter.action = { $regex: String(action), $options: 'i' };
+    if (action) filter.action = { $regex: escapeRegexLiteral(String(action)), $options: 'i' };
     if (targetType) filter.targetType = String(targetType);
+
+    if (startDate || endDate) {
+      const range: Record<string, Date> = {};
+      if (startDate) {
+        const d = new Date(String(startDate));
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(0, 0, 0, 0);
+          range.$gte = d;
+        }
+      }
+      if (endDate) {
+        const d = new Date(String(endDate));
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(23, 59, 59, 999);
+          range.$lte = d;
+        }
+      }
+      if (Object.keys(range).length > 0) filter.createdAt = range;
+    }
+
     if (q) {
-      const rx = { $regex: String(q), $options: 'i' };
-      filter.$or = [{ action: rx }, { targetType: rx }, { targetId: rx }, { reason: rx }];
+      const rawQ = String(q).trim();
+      const orClauses: Record<string, unknown>[] = [];
+      const rx = { $regex: escapeRegexLiteral(rawQ), $options: 'i' };
+      orClauses.push({ action: rx }, { targetType: rx }, { targetId: rx }, { reason: rx });
+
+      // Support combined display format e.g. "User (6b338528908ae0604dc86672)"
+      const parenMatch = rawQ.match(/^([A-Za-z_ ]+?)\s*\(\s*([^)]+)\s*\)$/);
+      if (parenMatch) {
+        const tType = parenMatch[1].trim();
+        const tId = parenMatch[2].trim();
+        orClauses.push({
+          targetType: { $regex: `^${escapeRegexLiteral(tType)}$`, $options: 'i' },
+          targetId: { $regex: escapeRegexLiteral(tId), $options: 'i' },
+        });
+      }
+
+      // Match actor email / fullName
+      const matchedActors = await UserModel.find({
+        $or: [{ email: rx }, { fullName: rx }],
+      })
+        .select('_id')
+        .limit(50)
+        .lean();
+      if (matchedActors.length > 0) {
+        orClauses.push({ actorId: { $in: matchedActors.map((u) => u._id) } });
+      }
+
+      filter.$or = orClauses;
     }
 
     const pageNum = Math.max(1, Number(page));
@@ -1701,7 +1812,7 @@ adminRouter.get('/payments', async (req, res, next) => {
     const paymentIds = rawPayments.map((p) => p._id);
     const linkedSubs = paymentIds.length
       ? await Subscription.find({ paymentId: { $in: paymentIds } })
-          .select('paymentId planCode billingCycle startsAt endsAt planSnapshot')
+          .select('paymentId planCode billingCycle startsAt endsAt planSnapshot paymentStatus')
           .lean()
       : [];
     const subByPaymentId = new Map(
@@ -1788,8 +1899,21 @@ adminRouter.get('/payments', async (req, res, next) => {
         codeLookupPlan?.validityDays ||
         null;
 
+      const shouldSyncPaid =
+        p.status === 'created' && (Boolean(p.razorpayPaymentId) || sub?.paymentStatus === 'paid');
+      const effectiveStatus = shouldSyncPaid ? 'paid' : p.status;
+      const effectivePaidAt = shouldSyncPaid ? p.paidAt || p.createdAt : p.paidAt;
+      if (shouldSyncPaid) {
+        void Payment.updateOne(
+          { _id: p._id },
+          { $set: { status: 'paid', paidAt: effectivePaidAt } }
+        ).catch(() => {});
+      }
+
       return {
         ...p,
+        status: effectiveStatus,
+        paidAt: effectivePaidAt,
         userType,
         userTypeLabel,
         planCode: resolvedPlanCode,
@@ -1798,7 +1922,7 @@ adminRouter.get('/payments', async (req, res, next) => {
         validityDays: resolvedValidityDays,
         subscriptionEndsAt: sub?.endsAt ?? null,
         subscriptionStatus: sub ? 'linked' : null,
-        purchasedAt: p.paidAt || p.createdAt,
+        purchasedAt: effectivePaidAt || p.createdAt,
         buyerName: userObj?.fullName || null,
         buyerEmail: userObj?.email || null,
         buyerPhone: userObj?.phone || null,
@@ -1861,18 +1985,51 @@ adminRouter.get('/applications', async (req, res, next) => {
   try {
     const status = req.query.status ? String(req.query.status).trim() : '';
     const q = req.query.q ? String(req.query.q).trim().toLowerCase() : '';
+    const startDate = req.query.startDate ? String(req.query.startDate).trim() : '';
+    const endDate = req.query.endDate ? String(req.query.endDate).trim() : '';
     const filter: Record<string, unknown> = {};
     if (status && status !== 'all') {
       filter.status = status;
     }
+    if (startDate || endDate) {
+      const range: Record<string, Date> = {};
+      if (startDate) {
+        const d = new Date(startDate);
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(0, 0, 0, 0);
+          range.$gte = d;
+        }
+      }
+      if (endDate) {
+        const d = new Date(endDate);
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(23, 59, 59, 999);
+          range.$lte = d;
+        }
+      }
+      if (Object.keys(range).length > 0) filter.createdAt = range;
+    }
 
-    const raw = await ApplicationModel.find(filter)
-      .populate('candidateId', 'fullName email phone')
-      .populate('jobId', 'title location jobType category classification salaryMin salaryMax')
-      .populate('companyId', 'name logoUrl')
-      .sort({ createdAt: -1 })
-      .limit(500)
-      .lean();
+    const [raw, statusBuckets] = await Promise.all([
+      ApplicationModel.find(filter)
+        .populate('candidateId', 'fullName email phone')
+        .populate('jobId', 'title location jobType category classification salaryMin salaryMax')
+        .populate('companyId', 'name logoUrl')
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean(),
+      ApplicationModel.aggregate([
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const statusCounts: Record<string, number> = {};
+    let totalAll = 0;
+    for (const row of statusBuckets as Array<{ _id?: string; count: number }>) {
+      const key = String(row._id || 'unknown');
+      statusCounts[key] = row.count;
+      totalAll += row.count;
+    }
 
     const filtered = q
       ? raw.filter((app) => {
@@ -1901,6 +2058,10 @@ adminRouter.get('/applications', async (req, res, next) => {
       success: true,
       message: 'Applications fetched',
       data: filtered,
+      meta: {
+        totalAll,
+        statusCounts,
+      },
     });
   } catch (err) {
     next(err);

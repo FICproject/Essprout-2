@@ -33,11 +33,28 @@ interface VacancyWizardModalProps {
   onError: (msg: string) => void;
 }
 
-function Field({ label, children, span2 }: { label: string; children: React.ReactNode; span2?: boolean }) {
+function Field({
+  label,
+  error,
+  hint,
+  children,
+  span2,
+}: {
+  label: string;
+  error?: string;
+  hint?: string;
+  children: React.ReactNode;
+  span2?: boolean;
+}) {
   return (
     <div className={span2 ? 'sm:col-span-2' : ''}>
       <label className="mb-1 block text-xs font-semibold text-[#151515]">{label}</label>
       {children}
+      {error ? (
+        <p className="mt-1 text-[11px] font-medium text-red-600">{error}</p>
+      ) : hint ? (
+        <p className="mt-1 text-[11px] text-[#5C6460]">{hint}</p>
+      ) : null}
     </div>
   );
 }
@@ -54,16 +71,15 @@ export function VacancyWizardModal({
   const [packages, setPackages] = useState<any[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [salaryStep, setSalaryStep] = useState<500 | 1000>(
     (initialJob?.salaryPeriod || 'Annual') === 'Annual' ? 1000 : 500
   );
 
   const defaultBranch = branches[0];
+  const todayIstDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   const minDeadlineDate = (() => {
-    const base = initialJob?.createdAt ? new Date(initialJob.createdAt) : new Date();
-    const baseUtc = Number.isNaN(base.getTime()) ? new Date() : base;
-    const istDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(baseUtc);
-    const [y, m, d] = istDay.split('-').map(Number);
+    const [y, m, d] = todayIstDate.split('-').map(Number);
     const next = new Date(Date.UTC(y, m - 1, d + 1));
     return next.toISOString().slice(0, 10);
   })();
@@ -140,23 +156,143 @@ export function VacancyWizardModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
+  const updateField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setModalError('');
+    setFieldErrors((prev) => {
+      if (!prev[String(key)]) return prev;
+      const copy = { ...prev };
+      delete copy[String(key)];
+      return copy;
+    });
+  };
+
+  const validateStep = (stepIdx: number): Record<string, string> => {
+    const errs: Record<string, string> = {};
+    if (stepIdx === 0) {
+      if (form.title.trim().length < 3) {
+        errs.title = 'Job title is required (at least 3 characters).';
+      }
+      if (form.category.trim().length < 2) {
+        errs.category = 'Please select a job category.';
+      }
+      if (!Number.isInteger(Number(form.vacancies)) || Number(form.vacancies) < 1) {
+        errs.vacancies = 'Number of openings must be at least 1.';
+      }
+      if (!form.jobType) {
+        errs.jobType = 'Please select an employment type.';
+      }
+      if (!form.workMode) {
+        errs.workMode = 'Please select a work mode.';
+      }
+      if (branches.length > 0 && !form.branchId) {
+        errs.branchId = 'Please select an assigned branch.';
+      }
+      if (form.description.trim().length < 20) {
+        errs.description = `Job description must be at least 20 characters (${form.description.trim().length}/20).`;
+      }
+    } else if (stepIdx === 1) {
+      if (form.city.trim().length < 2) {
+        errs.city = 'City is required (at least 2 characters).';
+      }
+      if (form.pincode.trim() && !/^\d{6}$/.test(form.pincode.trim())) {
+        errs.pincode = 'PIN code must be exactly 6 digits.';
+      }
+    } else if (stepIdx === 2) {
+      const minSal = Number(form.salaryMin);
+      const maxSal = Number(form.salaryMax);
+      if (!Number.isFinite(minSal) || minSal < 0) {
+        errs.salaryMin = 'Minimum salary cannot be negative.';
+      }
+      if (!Number.isFinite(maxSal) || maxSal < 0) {
+        errs.salaryMax = 'Maximum salary cannot be negative.';
+      } else if (maxSal > 0 && Number.isFinite(minSal) && maxSal < minSal) {
+        errs.salaryMax = 'Maximum salary must be greater than or equal to minimum salary.';
+      }
+    } else if (stepIdx === 3) {
+      const minExp = Number(form.experienceMin);
+      const maxExp = Number(form.experienceMax);
+      if (!Number.isFinite(minExp) || minExp < 0) {
+        errs.experienceMin = 'Minimum experience cannot be negative.';
+      }
+      if (!Number.isFinite(maxExp) || maxExp < 0) {
+        errs.experienceMax = 'Maximum experience cannot be negative.';
+      } else if (Number.isFinite(minExp) && maxExp < minExp) {
+        errs.experienceMax = 'Maximum experience must be greater than or equal to minimum experience.';
+      }
+      if (!form.qualification.trim()) {
+        errs.qualification = 'Please select a minimum qualification.';
+      }
+      if (splitCsv(form.skillsText).length === 0) {
+        errs.skillsText = 'Enter at least one required skill (comma separated).';
+      }
+    } else if (stepIdx === 5) {
+      if (form.applicationDeadline && form.applicationDeadline < minDeadlineDate) {
+        errs.applicationDeadline = 'Application deadline (Job End Date) must be later than today.';
+      }
+      if (form.expectedJoiningDate && form.expectedJoiningDate < todayIstDate) {
+        errs.expectedJoiningDate = 'Expected joining date cannot be in the past.';
+      }
+      if (
+        form.applicationDeadline &&
+        form.expectedJoiningDate &&
+        form.expectedJoiningDate < form.applicationDeadline
+      ) {
+        errs.expectedJoiningDate = 'Expected joining date cannot be earlier than the application deadline.';
+      }
+    } else if (stepIdx === 6) {
+      if (!Number.isInteger(Number(form.interviewRoundsCount)) || Number(form.interviewRoundsCount) < 1) {
+        errs.interviewRoundsCount = 'Number of interview rounds must be at least 1.';
+      }
+    } else if (stepIdx === 7) {
+      if (form.classification === 'hot' && packages.length > 0 && !form.hotJobPackageId) {
+        errs.hotJobPackageId = 'Please select a Hot Job promotion package.';
+      }
+    }
+    return errs;
+  };
+
+  const handleGoToStep = (targetIdx: number) => {
+    if (targetIdx <= step) {
+      setModalError('');
+      setStep(targetIdx);
+      return;
+    }
+    for (let i = step; i < targetIdx; i++) {
+      const errs = validateStep(i);
+      if (Object.keys(errs).length > 0) {
+        setFieldErrors(errs);
+        setStep(i);
+        const firstMsg = Object.values(errs)[0];
+        setModalError(`Step ${i + 1} (${STEPS[i]}): ${firstMsg}`);
+        return;
+      }
+    }
+    setFieldErrors({});
+    setModalError('');
+    setStep(targetIdx);
+  };
+
+  const inputClass = (key: string) =>
+    `w-full rounded-xl border px-3 py-2 text-sm focus:border-[#2C4364] focus:outline-none ${
+      fieldErrors[key] ? 'border-red-400 bg-red-50/40' : 'border-[#E2E6E3]'
+    }`;
+
   const submitVacancy = async (overrideStatus?: string) => {
     setModalError('');
     onError('');
-    if (!Number.isFinite(Number(form.vacancies)) || Number(form.vacancies) < 1) {
-      const msg = 'Number of openings must be at least 1.';
-      setModalError(msg);
-      onError(msg);
-      setStep(0);
-      return;
+    for (let i = 0; i < STEPS.length; i++) {
+      const errs = validateStep(i);
+      if (Object.keys(errs).length > 0) {
+        setFieldErrors(errs);
+        setStep(i);
+        const msg = `Step ${i + 1} (${STEPS[i]}): ${Object.values(errs)[0]}`;
+        setModalError(msg);
+        onError(msg);
+        return;
+      }
     }
-    if (form.applicationDeadline && form.applicationDeadline < minDeadlineDate) {
-      const msg = 'Application deadline (Job End Date) must be later than the job post date.';
-      setModalError(msg);
-      onError(msg);
-      setStep(5);
-      return;
-    }
+    setFieldErrors({});
     setSubmitting(true);
     try {
       const targetStatus =
@@ -233,7 +369,18 @@ export function VacancyWizardModal({
       }
       onClose();
     } catch (err: any) {
-      const msg = err?.response?.data?.message || 'Failed to save vacancy.';
+      const serverErrors = err?.response?.data?.errors;
+      let detail = '';
+      if (Array.isArray(serverErrors) && serverErrors.length > 0) {
+        detail = serverErrors
+          .map((e: any) => (e?.message ? `${e.path ? `${e.path}: ` : ''}${e.message}` : String(e)))
+          .join(' • ');
+      } else if (serverErrors && typeof serverErrors === 'object') {
+        detail = Object.entries(serverErrors)
+          .flatMap(([k, v]) => (Array.isArray(v) ? v.map((m) => `${k}: ${m}`) : [`${k}: ${String(v)}`]))
+          .join(' • ');
+      }
+      const msg = detail || err?.response?.data?.message || 'Failed to save vacancy.';
       setModalError(msg);
       onError(msg);
     } finally {
@@ -254,11 +401,11 @@ export function VacancyWizardModal({
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setStep(idx)}
+                  onClick={() => handleGoToStep(idx)}
                   className={`h-1.5 flex-1 rounded-full transition ${
                     idx <= step ? 'bg-[#2C4364]' : 'bg-[#E2E6E3]'
                   }`}
-                  title={s}
+                  title={`Step ${idx + 1}: ${s}`}
                 />
               ))}
             </div>
@@ -275,13 +422,15 @@ export function VacancyWizardModal({
         <div className="flex-1 overflow-y-auto p-6">
           {step === 0 && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Job Title *"><input required placeholder="e.g. Senior React Developer" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Job Category *">
+              <Field label="Job Title *" error={fieldErrors.title}>
+                <input required placeholder="e.g. Senior React Developer" value={form.title} onChange={(e) => updateField('title', e.target.value)} className={inputClass('title')} />
+              </Field>
+              <Field label="Job Category *" error={fieldErrors.category}>
                 <select
                   required
                   value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm focus:border-[#2C4364] focus:outline-none"
+                  onChange={(e) => updateField('category', e.target.value)}
+                  className={`${inputClass('category')} bg-white`}
                 >
                   <option value="">Select category...</option>
                   {JOB_CATEGORIES.map((cat) => (
@@ -291,8 +440,8 @@ export function VacancyWizardModal({
                   ))}
                 </select>
               </Field>
-              <Field label="Department"><input placeholder="e.g. Technology" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Number of Openings *">
+              <Field label="Department"><input placeholder="e.g. Technology" value={form.department} onChange={(e) => updateField('department', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Number of Openings *" error={fieldErrors.vacancies}>
                 <input
                   type="number"
                   min={1}
@@ -300,18 +449,18 @@ export function VacancyWizardModal({
                   value={form.vacancies}
                   onChange={(e) => {
                     const nextVal = Number(e.target.value);
-                    setForm({ ...form, vacancies: Number.isFinite(nextVal) && nextVal >= 1 ? Math.floor(nextVal) : 1 });
+                    updateField('vacancies', Number.isFinite(nextVal) && nextVal >= 1 ? Math.floor(nextVal) : 0);
                   }}
                   onBlur={() => {
                     if (!Number.isFinite(Number(form.vacancies)) || Number(form.vacancies) < 1) {
-                      setForm((prev) => ({ ...prev, vacancies: 1 }));
+                      updateField('vacancies', 1);
                     }
                   }}
-                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                  className={inputClass('vacancies')}
                 />
               </Field>
-              <Field label="Employment Type *">
-                <select value={form.jobType} onChange={(e) => setForm({ ...form, jobType: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
+              <Field label="Employment Type *" error={fieldErrors.jobType}>
+                <select value={form.jobType} onChange={(e) => updateField('jobType', e.target.value)} className={`${inputClass('jobType')} bg-white`}>
                   <option value="Full-Time">Full-Time</option>
                   <option value="Part-Time">Part-Time</option>
                   <option value="Contract">Contract</option>
@@ -320,20 +469,20 @@ export function VacancyWizardModal({
                   <option value="Hybrid">Hybrid</option>
                 </select>
               </Field>
-              <Field label="Work Mode *">
-                <select value={form.workMode} onChange={(e) => setForm({ ...form, workMode: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
+              <Field label="Work Mode *" error={fieldErrors.workMode}>
+                <select value={form.workMode} onChange={(e) => updateField('workMode', e.target.value)} className={`${inputClass('workMode')} bg-white`}>
                   <option value="On-site">On-site</option>
                   <option value="Hybrid">Hybrid</option>
                   <option value="Remote">Remote</option>
                 </select>
               </Field>
               {branches.length > 0 && (
-                <Field label="Assigned Branch *" span2>
+                <Field label="Assigned Branch *" error={fieldErrors.branchId} span2>
                   <select
                     required
                     value={form.branchId}
-                    onChange={(e) => setForm({ ...form, branchId: e.target.value })}
-                    className={`w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm focus:border-[#2C4364] focus:outline-none ${
+                    onChange={(e) => updateField('branchId', e.target.value)}
+                    className={`${inputClass('branchId')} bg-white ${
                       !form.branchId ? 'text-[#5C6460]' : 'text-[#151515]'
                     }`}
                   >
@@ -350,8 +499,13 @@ export function VacancyWizardModal({
                   </select>
                 </Field>
               )}
-              <Field label="Job Description (min 20 characters) *" span2>
-                <textarea required rows={3} placeholder="Describe role, responsibilities..." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+              <Field
+                label="Job Description (min 20 characters) *"
+                error={fieldErrors.description}
+                hint={`${form.description.trim().length} / 20 minimum characters`}
+                span2
+              >
+                <textarea required rows={3} placeholder="Describe role, responsibilities..." value={form.description} onChange={(e) => updateField('description', e.target.value)} className={inputClass('description')} />
               </Field>
             </div>
           )}
@@ -359,11 +513,21 @@ export function VacancyWizardModal({
           {step === 1 && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Country"><input value="India" readOnly className="w-full rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] px-3 py-2 text-sm text-[#5C6460]" /></Field>
-              <Field label="State"><input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="City *"><input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Area / Locality"><input placeholder="e.g. Koramangala" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Work Address"><input value={form.workAddress} onChange={(e) => setForm({ ...form, workAddress: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="PIN Code"><input maxLength={6} placeholder="560001" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="State"><input value={form.state} onChange={(e) => updateField('state', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="City *" error={fieldErrors.city}><input required value={form.city} onChange={(e) => updateField('city', e.target.value)} className={inputClass('city')} /></Field>
+              <Field label="Area / Locality"><input placeholder="e.g. Koramangala" value={form.area} onChange={(e) => updateField('area', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Work Address"><input value={form.workAddress} onChange={(e) => updateField('workAddress', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="PIN Code" error={fieldErrors.pincode}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="560001"
+                  value={form.pincode}
+                  onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className={inputClass('pincode')}
+                />
+              </Field>
             </div>
           )}
 
@@ -391,24 +555,24 @@ export function VacancyWizardModal({
                 </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Minimum Salary (INR)">
+                <Field label="Minimum Salary (INR)" error={fieldErrors.salaryMin}>
                   <input
                     type="number"
                     min={0}
                     step={salaryStep}
                     value={form.salaryMin}
-                    onChange={(e) => setForm({ ...form, salaryMin: Math.max(0, Number(e.target.value)) })}
-                    className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#2C4364] focus:outline-none"
+                    onChange={(e) => updateField('salaryMin', Math.max(0, Number(e.target.value)))}
+                    className={inputClass('salaryMin')}
                   />
                 </Field>
-                <Field label="Maximum Salary (INR)">
+                <Field label="Maximum Salary (INR)" error={fieldErrors.salaryMax}>
                   <input
                     type="number"
                     min={0}
                     step={salaryStep}
                     value={form.salaryMax}
-                    onChange={(e) => setForm({ ...form, salaryMax: Math.max(0, Number(e.target.value)) })}
-                    className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#2C4364] focus:outline-none"
+                    onChange={(e) => updateField('salaryMax', Math.max(0, Number(e.target.value)))}
+                    className={inputClass('salaryMax')}
                   />
                 </Field>
                 <Field label="Salary Period">
@@ -462,21 +626,27 @@ export function VacancyWizardModal({
 
           {step === 3 && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Minimum Experience (years) *"><input type="number" min={0} value={form.experienceMin} onChange={(e) => setForm({ ...form, experienceMin: Number(e.target.value) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Maximum Experience (years)"><input type="number" min={0} value={form.experienceMax} onChange={(e) => setForm({ ...form, experienceMax: Number(e.target.value) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Minimum Qualification *">
-                <select value={form.qualification} onChange={(e) => setForm({ ...form, qualification: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
+              <Field label="Minimum Experience (years) *" error={fieldErrors.experienceMin}>
+                <input type="number" min={0} value={form.experienceMin} onChange={(e) => updateField('experienceMin', Number(e.target.value))} className={inputClass('experienceMin')} />
+              </Field>
+              <Field label="Maximum Experience (years)" error={fieldErrors.experienceMax}>
+                <input type="number" min={0} value={form.experienceMax} onChange={(e) => updateField('experienceMax', Number(e.target.value))} className={inputClass('experienceMax')} />
+              </Field>
+              <Field label="Minimum Qualification *" error={fieldErrors.qualification}>
+                <select value={form.qualification} onChange={(e) => updateField('qualification', e.target.value)} className={`${inputClass('qualification')} bg-white`}>
                   {['10th', '12th', 'Diploma', 'ITI', 'Undergraduate', 'Graduate', 'Postgraduate', 'Doctorate', 'Other'].map((q) => (
                     <option key={q} value={q}>{q}</option>
                   ))}
                 </select>
               </Field>
-              <Field label="Preferred Qualification"><input placeholder="e.g. B.Tech / MCA" value={form.preferredQualification} onChange={(e) => setForm({ ...form, preferredQualification: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Required Skills (comma separated) *" span2><input required placeholder="React, TypeScript, Node.js" value={form.skillsText} onChange={(e) => setForm({ ...form, skillsText: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Preferred Skills (comma separated)"><input placeholder="Docker, AWS" value={form.preferredSkillsText} onChange={(e) => setForm({ ...form, preferredSkillsText: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Languages"><input placeholder="English, Hindi" value={form.languagesText} onChange={(e) => setForm({ ...form, languagesText: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Age Criteria (optional)"><input placeholder="e.g. 21-35 years" value={form.ageCriteria} onChange={(e) => setForm({ ...form, ageCriteria: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
-              <Field label="Certifications (optional)"><input placeholder="e.g. AWS Certified" value={form.certificationsText} onChange={(e) => setForm({ ...form, certificationsText: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Preferred Qualification"><input placeholder="e.g. B.Tech / MCA" value={form.preferredQualification} onChange={(e) => updateField('preferredQualification', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Required Skills (comma separated) *" error={fieldErrors.skillsText} span2>
+                <input required placeholder="React, TypeScript, Node.js" value={form.skillsText} onChange={(e) => updateField('skillsText', e.target.value)} className={inputClass('skillsText')} />
+              </Field>
+              <Field label="Preferred Skills (comma separated)"><input placeholder="Docker, AWS" value={form.preferredSkillsText} onChange={(e) => updateField('preferredSkillsText', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Languages"><input placeholder="English, Hindi" value={form.languagesText} onChange={(e) => updateField('languagesText', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Age Criteria (optional)"><input placeholder="e.g. 21-35 years" value={form.ageCriteria} onChange={(e) => updateField('ageCriteria', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
+              <Field label="Certifications (optional)"><input placeholder="e.g. AWS Certified" value={form.certificationsText} onChange={(e) => updateField('certificationsText', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" /></Field>
             </div>
           )}
 
@@ -492,49 +662,51 @@ export function VacancyWizardModal({
 
           {step === 5 && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-medium text-[#5C6460]">Application Deadline</label>
+              <Field
+                label="Application Deadline"
+                error={fieldErrors.applicationDeadline}
+                hint={`Must be on or after ${minDeadlineDate} (after the job post date).`}
+              >
                 <input
                   type="date"
                   min={minDeadlineDate}
                   value={form.applicationDeadline}
-                  onChange={(e) => {
-                    setModalError('');
-                    setForm({ ...form, applicationDeadline: e.target.value });
-                  }}
-                  className="mt-1 w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                  onChange={(e) => updateField('applicationDeadline', e.target.value)}
+                  className={inputClass('applicationDeadline')}
                 />
-                <p className="mt-1 text-[11px] text-[#5C6460]">Must be on or after {minDeadlineDate} (after the job post date).</p>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#5C6460]">Expected Joining Date</label>
+              </Field>
+              <Field
+                label="Expected Joining Date"
+                error={fieldErrors.expectedJoiningDate}
+                hint="Cannot be in the past or before the deadline."
+              >
                 <input
                   type="date"
-                  min={form.applicationDeadline || minDeadlineDate}
+                  min={form.applicationDeadline || todayIstDate}
                   value={form.expectedJoiningDate}
-                  onChange={(e) => setForm({ ...form, expectedJoiningDate: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                  onChange={(e) => updateField('expectedJoiningDate', e.target.value)}
+                  className={inputClass('expectedJoiningDate')}
                 />
-              </div>
+              </Field>
               <label className="flex items-center gap-2 text-xs text-[#151515] sm:col-span-2">
-                <input type="checkbox" checked={form.resumeRequired} onChange={(e) => setForm({ ...form, resumeRequired: e.target.checked })} />
+                <input type="checkbox" checked={form.resumeRequired} onChange={(e) => updateField('resumeRequired', e.target.checked)} />
                 Resume Required
               </label>
-              <input placeholder="Additional Documents (optional)" value={form.additionalDocuments} onChange={(e) => setForm({ ...form, additionalDocuments: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2" />
-              <textarea rows={2} placeholder="Application Instructions" value={form.applicationInstructions} onChange={(e) => setForm({ ...form, applicationInstructions: e.target.value })} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2" />
+              <input placeholder="Additional Documents (optional)" value={form.additionalDocuments} onChange={(e) => updateField('additionalDocuments', e.target.value)} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2" />
+              <textarea rows={2} placeholder="Application Instructions" value={form.applicationInstructions} onChange={(e) => updateField('applicationInstructions', e.target.value)} className="rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm sm:col-span-2" />
             </div>
           )}
 
           {step === 6 && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Interview Mode">
-                <select value={form.interviewMode} onChange={(e) => setForm({ ...form, interviewMode: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
+                <select value={form.interviewMode} onChange={(e) => updateField('interviewMode', e.target.value)} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm">
                   <option value="Online">Online</option>
                   <option value="Offline">Offline</option>
                 </select>
               </Field>
-              <Field label="Number of Interview Rounds">
-                <input type="number" min={1} placeholder="e.g. 2" value={form.interviewRoundsCount} onChange={(e) => setForm({ ...form, interviewRoundsCount: Number(e.target.value) })} className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm" />
+              <Field label="Number of Interview Rounds *" error={fieldErrors.interviewRoundsCount}>
+                <input type="number" min={1} placeholder="e.g. 2" value={form.interviewRoundsCount} onChange={(e) => updateField('interviewRoundsCount', Number(e.target.value))} className={inputClass('interviewRoundsCount')} />
               </Field>
               {form.interviewMode === 'Offline' && (
                 <Field label="Interview Location" span2>
@@ -571,14 +743,23 @@ export function VacancyWizardModal({
                   {packages.length === 0 ? (
                     <p className="text-xs text-[#5C6460]">No promotion packages configured by Admin yet.</p>
                   ) : (
-                    <select value={form.hotJobPackageId} onChange={(e) => setForm({ ...form, hotJobPackageId: e.target.value })} className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm">
-                      <option value="">Select a package...</option>
-                      {packages.map((p) => (
-                        <option key={p._id} value={p._id}>
-                          {p.name} — {p.durationDays} Days ({formatINR(p.priceINR)})
-                        </option>
-                      ))}
-                    </select>
+                    <>
+                      <select
+                        value={form.hotJobPackageId}
+                        onChange={(e) => updateField('hotJobPackageId', e.target.value)}
+                        className={`${inputClass('hotJobPackageId')} bg-white`}
+                      >
+                        <option value="">Select a package...</option>
+                        {packages.map((p) => (
+                          <option key={p._id} value={p._id}>
+                            {p.name} — {p.durationDays} Days ({formatINR(p.priceINR)})
+                          </option>
+                        ))}
+                      </select>
+                      {fieldErrors.hotJobPackageId && (
+                        <p className="text-[11px] font-medium text-red-600">{fieldErrors.hotJobPackageId}</p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -615,18 +796,7 @@ export function VacancyWizardModal({
             {step < STEPS.length - 1 ? (
               <button
                 type="button"
-                onClick={() => {
-                  setModalError('');
-                  if (step === 0 && (!Number.isFinite(Number(form.vacancies)) || Number(form.vacancies) < 1)) {
-                    setModalError('Number of openings must be at least 1.');
-                    return;
-                  }
-                  if (step === 5 && form.applicationDeadline && form.applicationDeadline < minDeadlineDate) {
-                    setModalError('Application deadline (Job End Date) must be later than the job post date.');
-                    return;
-                  }
-                  setStep(step + 1);
-                }}
+                onClick={() => handleGoToStep(step + 1)}
                 className="rounded-xl bg-[#2C4364] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1F3048]"
               >
                 Next

@@ -243,7 +243,7 @@ export function EmployerLeadExtractionView() {
     return <p className="text-sm text-[#5C6460]">Checking Lead Access subscription...</p>;
   }
 
-  if (!usage?.hasActivePlan) {
+  if (!usage?.hasActivePlan || Number(usage.purchasedLeads ?? 0) <= 0) {
     return (
       <div className="mx-auto max-w-xl rounded-2xl border border-[#E2E6E3] bg-white p-8 text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
@@ -291,9 +291,9 @@ export function EmployerLeadExtractionView() {
           </p>
         </div>
         <div className="rounded-xl border border-[#E2E6E3] bg-white px-4 py-2 text-xs">
-          <div className="font-semibold text-[#151515]">{usage.planName || 'Active Plan'}</div>
-          <div className="text-[#056B3C]">
-            {usage.remainingLeads} / {usage.purchasedLeads} lead credits remaining
+          <div className="font-semibold text-[#151515]">{usage.planName || 'Lead Access Plan'}</div>
+          <div className="text-[#056B3C] tabular-nums">
+            {usage.remainingLeads} left of {usage.purchasedLeads} lead credits ({usage.usedLeads ?? 0} used)
           </div>
         </div>
       </div>

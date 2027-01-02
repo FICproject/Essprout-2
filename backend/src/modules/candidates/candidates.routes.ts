@@ -119,11 +119,11 @@ candidatesRouter.get(
         activeSubscription = {
           _id: activeSub._id,
           planCode: activeSub.planCode,
-          planName: activeSub.planSnapshot?.name || 'Candidate Premium',
+          planName: activeSub.planSnapshot?.name || 'Premium Registration',
           status: activeSub.status,
           paymentStatus: activeSub.paymentStatus,
-          amountINR: activeSub.planSnapshot?.totalPriceINR ?? paidPremiumPayment?.amountINR ?? 299,
-          billingCycle: activeSub.billingCycle || 'monthly',
+          amountINR: activeSub.planSnapshot?.totalPriceINR ?? paidPremiumPayment?.amountINR ?? 353,
+          billingCycle: activeSub.billingCycle || '60 days',
           startsAt: activeSub.startsAt,
           endsAt: activeSub.endsAt,
           invoiceNumber: activeSub.invoiceNumber || paidPremiumPayment?.invoiceNumber,
@@ -131,16 +131,16 @@ candidatesRouter.get(
         };
       } else if (paidPremiumPayment) {
         const startsAt = paidPremiumPayment.paidAt || paidPremiumPayment.createdAt || new Date();
-        const durationDays = paidPremiumPayment.validityDays || 30;
+        const durationDays = paidPremiumPayment.validityDays || 60;
         const endsAt = new Date(new Date(startsAt).getTime() + durationDays * 24 * 60 * 60 * 1000);
         if (endsAt.getTime() >= Date.now()) {
           activeSubscription = {
-            planCode: paidPremiumPayment.planCode || 'CANDIDATE_PREMIUM',
-            planName: paidPremiumPayment.planName || 'Candidate Premium',
+            planCode: paidPremiumPayment.planCode || 'candidate_premium',
+            planName: paidPremiumPayment.planName || 'Premium Registration',
             status: 'active',
             paymentStatus: 'paid',
             amountINR: paidPremiumPayment.amountINR,
-            billingCycle: paidPremiumPayment.billingCycle || 'monthly',
+            billingCycle: paidPremiumPayment.billingCycle || '60 days',
             startsAt,
             endsAt,
             invoiceNumber: paidPremiumPayment.invoiceNumber,
@@ -205,21 +205,38 @@ candidatesRouter.get(
       if (profile?.preferredLocations?.length) {
         orClauses.push({ location: { $in: profile.preferredLocations } });
       }
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const isValidOpenJob = (job: { applicationDeadline?: Date | string | null }) => {
+        if (!job.applicationDeadline) return true;
+        const d = new Date(job.applicationDeadline);
+        if (Number.isNaN(d.getTime())) return true;
+        return d >= todayStart;
+      };
+
       const filter: Record<string, unknown> = { status: 'published', isDeleted: false };
       if (orClauses.length > 0) filter.$or = orClauses;
 
-      let jobs = await JobModel.find(filter)
-        .populate('companyId', 'name logoUrl location')
-        .sort({ isFeatured: -1, createdAt: -1 })
-        .limit(10)
-        .lean();
+      let jobs = (
+        await JobModel.find(filter)
+          .populate('companyId', 'name logoUrl location')
+          .sort({ isFeatured: -1, createdAt: -1 })
+          .limit(20)
+          .lean()
+      )
+        .filter(isValidOpenJob)
+        .slice(0, 10);
 
       if (jobs.length === 0) {
-        jobs = await JobModel.find({ status: 'published', isDeleted: false })
-          .populate('companyId', 'name logoUrl location')
-          .sort({ createdAt: -1 })
-          .limit(10)
-          .lean();
+        jobs = (
+          await JobModel.find({ status: 'published', isDeleted: false })
+            .populate('companyId', 'name logoUrl location')
+            .sort({ createdAt: -1 })
+            .limit(20)
+            .lean()
+        )
+          .filter(isValidOpenJob)
+          .slice(0, 10);
       }
       res.json({ success: true, message: 'Recommended jobs fetched', data: jobs });
     } catch (err) {

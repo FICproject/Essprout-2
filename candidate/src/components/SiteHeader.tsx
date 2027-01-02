@@ -25,14 +25,14 @@ export default function SiteHeader({ activePath, sticky = true }: SiteHeaderProp
     <header
       className={`${sticky ? 'sticky top-0 z-40' : ''} border-b border-[#E2E6E3] bg-white/95 backdrop-blur`}
     >
-      <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 sm:py-4 lg:px-10 xl:px-12">
-        <Link to="/" className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+      <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3.5 lg:px-8 xl:px-10">
+        <Link to="/" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
           <img
             src="/essprout-logo.jpg"
             alt="ESSPROUT"
-            className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain"
+            className="h-7 w-7 shrink-0 rounded-lg bg-white object-contain sm:h-8 sm:w-8"
           />
-          <span className="text-lg font-bold tracking-tight text-[#151515]">ESSPROUT</span>
+          <span className="text-base font-bold tracking-tight text-[#151515] sm:text-lg">ESSPROUT</span>
         </Link>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-[#151515] md:flex lg:gap-7">
@@ -59,14 +59,14 @@ export default function SiteHeader({ activePath, sticky = true }: SiteHeaderProp
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           {user ? (
             <ProfileDropdown />
           ) : (
             <>
               <Link
                 to="/login"
-                className="whitespace-nowrap rounded-full bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C] sm:px-5 sm:text-sm"
+                className="shrink-0 whitespace-nowrap rounded-full bg-[#079B55] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#056B3C] sm:px-5 sm:py-2 sm:text-sm"
               >
                 Login
               </Link>
@@ -75,7 +75,7 @@ export default function SiteHeader({ activePath, sticky = true }: SiteHeaderProp
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E2E6E3] text-[#151515] transition hover:bg-[#F7F8F6] md:hidden"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E2E6E3] text-[#151515] transition hover:bg-[#F7F8F6] sm:h-10 sm:w-10 md:hidden"
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
           >

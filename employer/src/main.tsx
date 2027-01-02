@@ -69,6 +69,7 @@ import './index.css';
 interface PortalSessionUser extends AuthUser {
   companyApproved?: boolean;
   companyName?: string;
+  companyLogoUrl?: string;
   verificationStatus?: string;
   rejectionReason?: string;
 }
@@ -129,6 +130,7 @@ function LoginPage({ onLogin }: { onLogin: (user: PortalSessionUser) => void }) 
         ...baseUser,
         companyApproved: status === 'approved' || status === 'verified',
         companyName: data?.data?.name,
+        companyLogoUrl: data?.data?.logoUrl,
         verificationStatus: status,
         rejectionReason: data?.data?.rejectionReason,
       };
@@ -848,13 +850,35 @@ function DashboardLayout({
             >
               <Menu className="h-5 w-5" />
             </button>
+            {isEmployer && (
+              <div className="flex min-w-0 items-center gap-2 md:hidden">
+                {user.companyLogoUrl ? (
+                  <img
+                    src={user.companyLogoUrl}
+                    alt={user.companyName || 'Company logo'}
+                    className="h-8 w-auto max-w-[116px] shrink-0 rounded-md border border-[#E2E6E3] bg-white object-contain px-1 py-0.5"
+                  />
+                ) : (
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2C4364] text-xs font-bold text-white">
+                    {(user.companyName || 'C').slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                {!user.companyLogoUrl && user.companyName && (
+                  <span className="max-w-[120px] truncate text-xs font-semibold text-[#151515]">
+                    {user.companyName}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div className="ml-auto flex min-w-0 items-center justify-end gap-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <span className="hidden truncate text-xs font-medium text-[#5C6460] sm:inline">
                 {user.email}
               </span>
-              <span className="whitespace-nowrap rounded-full bg-[#EAEFF5] px-2.5 py-1 text-[11px] font-semibold text-[#2C4364]">
+              <span
+                className={`${isEmployer ? 'hidden md:inline-flex' : 'inline-flex'} whitespace-nowrap rounded-full bg-[#EAEFF5] px-2.5 py-1 text-[11px] font-semibold text-[#2C4364]`}
+              >
                 {formatRoleLabel(user.role)}
               </span>
             </div>
@@ -1093,6 +1117,7 @@ function App() {
               companyApproved: approved,
               verificationStatus: status,
               companyName: compRes.data?.data?.name,
+              companyLogoUrl: compRes.data?.data?.logoUrl,
             };
             setUser(updatedUser);
             setSession({ ...session, user: updatedUser });
@@ -1124,6 +1149,7 @@ function App() {
           companyApproved: true,
           verificationStatus: status,
           companyName: res.data?.data?.name,
+          companyLogoUrl: res.data?.data?.logoUrl,
         };
         setUser(updatedUser);
         const session = getSession();
@@ -1458,7 +1484,7 @@ function App() {
                 }
                 fallback={defaultRoute}
               >
-                <ModulePage title="Interviews & Outcomes" user={user} />
+                <InterviewsOutcomesView />
               </RoleGuard>
             }
           />

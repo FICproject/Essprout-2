@@ -158,7 +158,7 @@ export default function CompaniesPage() {
     <div className="min-h-screen bg-[#F7F8F6] text-[#151515]">
       <SiteHeader activePath="/companies" />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8 xl:px-10">
         <div className="mb-5 sm:mb-6">
           <h1 className="font-serif text-2xl font-bold sm:text-3xl">Top Hiring Companies</h1>
           <p className="mt-1 text-sm text-[#5C6460]">
@@ -318,8 +318,8 @@ export default function CompaniesPage() {
 
           <div className="min-w-0 flex-1">
             {loading ? (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                   <div key={i} className="h-60 animate-pulse rounded-2xl border border-[#E2E6E3] bg-white p-4" />
                 ))}
               </div>
@@ -330,7 +330,7 @@ export default function CompaniesPage() {
                 <p className="mt-1 text-xs text-[#5C6460]">Check back soon as new employers publish openings.</p>
               </div>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {filtered.map((c) => {
                 const metaParts = [c.industry, c.size, c.yearOfEstablishment].filter(Boolean);
                 return (

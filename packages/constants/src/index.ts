@@ -69,8 +69,8 @@ export const JOB_TRANSITIONS: Record<JobStatus, JobStatus[]> = {
   published: ['paused', 'expired', 'closed', 'rejected'],
   paused: ['published', 'expired', 'closed'],
   expired: ['published', 'closed'],
-  rejected: ['pending_approval', 'closed'],
-  closed: ['published'],
+  rejected: ['pending_approval', 'closed', 'published'],
+  closed: ['published', 'paused', 'pending_approval', 'rejected'],
 };
 
 export const APPLICATION_TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
@@ -105,8 +105,8 @@ export const COMPANY_VERIFICATION_TRANSITIONS: Record<
   pending: ['approved', 'rejected', 'docs_requested'],
   docs_requested: ['approved', 'rejected', 'pending'],
   approved: ['suspended', 'rejected'],
-  rejected: ['approved', 'pending'],
-  suspended: ['approved', 'rejected'],
+  rejected: ['approved', 'docs_requested', 'pending'],
+  suspended: ['approved', 'rejected', 'docs_requested'],
 };
 
 export const RECRUITMENT_STAGE_TRANSITIONS: Record<

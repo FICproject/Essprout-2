@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Copy, Check, X } from 'lucide-react';
 import { formatINR } from '@essprout/utils';
 import { adminApi } from '../lib/api';
 
@@ -57,6 +58,9 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
   const [form, setForm] = useState(EMPTY_FORM);
 
   const [selectedSub, setSelectedSub] = useState<any>(null);
+  const [subError, setSubError] = useState('');
+  const [subFeedback, setSubFeedback] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [creditForm, setCreditForm] = useState({
     creditType: 'job' as 'job' | 'candidate_view' | 'hot_job',
     adjustmentType: 'add' as 'add' | 'remove',
@@ -153,7 +157,7 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
       basePriceINR: Number(form.basePriceINR || 0),
       gstApplicable: form.gstApplicable,
       gstPercent: Number(form.gstPercent || 0),
-      validityDays: Number(form.validityDays || 30),
+      validityDays: Number.isFinite(Number(form.validityDays)) ? Number(form.validityDays) : 30,
       renewalAvailable: form.renewalAvailable,
       credits: {
         jobCredits: Number(form.jobCredits || 0),
@@ -198,91 +202,319 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
     loadAll();
   };
 
-  const duplicatePlan = async (p: any) => {
-    await adminApi.post(`/admin/pricing/plans/${p._id}/duplicate`);
-    setFeedback(`Duplicated "${p.name}" as draft.`);
-    loadAll();
+  const duplicatePlan = (p: any) => {
+    setEditingId(null);
+    setForm({
+      name: `${p.name || 'Plan'} (Copy)`,
+      code: '',
+      category: p.category || 'job_posting',
+      shortDescription: p.shortDescription || '',
+      displayOrder: Number(p.displayOrder ?? 0),
+      isFeatured: Boolean(p.isFeatured),
+      isPopular: Boolean(p.isPopular),
+      basePriceINR: Number(p.basePriceINR ?? p.priceMonthlyINR ?? 0),
+      gstApplicable: Boolean(p.gstApplicable),
+      gstPercent: Number(p.gstPercent ?? 18),
+      validityDays: Number(p.validityDays ?? 30),
+      renewalAvailable: p.renewalAvailable !== false,
+      jobCredits: Number(p.credits?.jobCredits ?? 0),
+      candidateViews: Number(p.credits?.candidateViews ?? 0),
+      hotJobCredits: Number(p.credits?.hotJobCredits ?? 0),
+      candidateSearchPermission: Boolean(p.credits?.candidateSearchPermission),
+      resumeDownloadPermission: Boolean(p.credits?.resumeDownloadPermission),
+      candidateContactAccess: Boolean(p.credits?.candidateContactAccess),
+      advancedSearchFilters: Boolean(p.credits?.advancedSearchFilters),
+      priorityVisibility: Boolean(p.credits?.priorityVisibility),
+      leadExtractionEnabled: false,
+      leadCredits: Number(p.credits?.leadCredits ?? 0),
+      featuresText: Array.isArray(p.features) ? p.features.join('\n') : '',
+      status: 'draft',
+      availableForPurchase: true,
+      displayOnPricingPage: true,
+    });
+    setModalOpen(true);
   };
 
   const openSubDetail = async (subId: string) => {
-    const { data } = await adminApi.get(`/admin/pricing/subscriptions/${subId}`);
-    setSelectedSub(data?.data ?? null);
-    setExtendForm({
-      newEndsAt: data?.data?.endsAt ? new Date(data.data.endsAt).toISOString().slice(0, 10) : '',
-      reason: '',
-      remarks: '',
-    });
+    setSubError('');
+    setSubFeedback('');
+    try {
+      const { data } = await adminApi.get(`/admin/pricing/subscriptions/${subId}`);
+      setSelectedSub(data?.data ?? null);
+      setExtendForm({
+        newEndsAt: data?.data?.endsAt ? new Date(data.data.endsAt).toISOString().slice(0, 10) : '',
+        reason: '',
+        remarks: '',
+      });
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to load subscription details.');
+    }
+  };
+
+  const copyText = (value: string, key: string) => {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedId(key);
+    window.setTimeout(() => setCopiedId(null), 1600);
   };
 
   const submitCreditAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSub) return;
-    await adminApi.post(`/admin/pricing/subscriptions/${selectedSub._id}/adjust-credits`, {
-      ...creditForm,
-      quantity: Number(creditForm.quantity),
-    });
-    setFeedback('Credits adjusted successfully.');
-    setCreditForm({ creditType: 'job', adjustmentType: 'add', quantity: 1, reason: '', remarks: '' });
-    await openSubDetail(selectedSub._id);
-    loadAll();
+    setSubError('');
+    setSubFeedback('');
+    try {
+      await adminApi.post(`/admin/pricing/subscriptions/${selectedSub._id}/adjust-credits`, {
+        ...creditForm,
+        quantity: Number(creditForm.quantity),
+      });
+      setSubFeedback('Credits adjusted successfully.');
+      setCreditForm({ creditType: 'job', adjustmentType: 'add', quantity: 1, reason: '', remarks: '' });
+      await openSubDetail(selectedSub._id);
+      loadAll();
+    } catch (err: any) {
+      setSubError(err?.response?.data?.message || 'Could not adjust credits.');
+    }
   };
 
   const submitExtendValidity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSub) return;
-    await adminApi.post(`/admin/pricing/subscriptions/${selectedSub._id}/extend-validity`, extendForm);
-    setFeedback('Subscription validity extended.');
-    await openSubDetail(selectedSub._id);
-    loadAll();
+    setSubError('');
+    setSubFeedback('');
+    try {
+      await adminApi.post(`/admin/pricing/subscriptions/${selectedSub._id}/extend-validity`, extendForm);
+      setSubFeedback('Subscription validity extended.');
+      await openSubDetail(selectedSub._id);
+      loadAll();
+    } catch (err: any) {
+      setSubError(err?.response?.data?.message || 'Could not extend validity.');
+    }
   };
+
+  const isSubscriptionsOnly = section === 'subscriptions';
+
+  const getPlanStatus = (p: any) => String(p.status || (p.isActive ? 'published' : 'inactive')).toLowerCase();
+  const activeOrOtherPlans = plans.filter((p) => getPlanStatus(p) !== 'draft');
+  const draftPlans = plans.filter((p) => getPlanStatus(p) === 'draft');
+
+  const filteredSubscriptions = subscriptions.filter((s) => {
+    const snap = s.planSnapshot || {};
+    const cat = String(snap.category || s.category || '').toLowerCase();
+    const st = String(s.status || '').toLowerCase();
+    if (categoryTab !== 'all' && cat !== categoryTab) return false;
+    if (statusFilter !== 'all' && st !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return [
+      s.companyId?.name,
+      s.companyId?.email,
+      s.userId?.fullName,
+      s.userId?.email,
+      snap.name,
+      s.planCode,
+      cat,
+    ]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+
+  const handleDeletePlan = async (p: any) => {
+    if (
+      !window.confirm(
+        `Delete plan "${p.name}"? This will remove it from Admin and prevent new purchases.`
+      )
+    ) {
+      return;
+    }
+    setError('');
+    try {
+      await adminApi.delete(`/admin/plans/${p._id}`);
+      setFeedback(`Plan "${p.name}" deleted.`);
+      loadAll();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to delete plan.');
+    }
+  };
+
+  const renderPlanTable = (rows: any[], title: string, emptyText: string) => (
+    <div className="space-y-2">
+      <h3 className="font-serif text-base font-bold text-[#151515]">
+        {title} ({rows.length})
+      </h3>
+      {rows.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-[#E2E6E3] bg-[#F7F8F6] px-4 py-5 text-center text-xs text-[#5C6460]">
+          {emptyText}
+        </p>
+      ) : (
+        <>
+          <div className="space-y-2.5 md:hidden">
+            {rows.map((p) => {
+              const st = getPlanStatus(p);
+              return (
+                <div key={p._id} className="space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-[#151515]">{p.name}</p>
+                      <p className="text-[11px] text-[#5C6460]">{CATEGORY_LABELS[p.category] || p.category}</p>
+                    </div>
+                    <span
+                      className={`inline-block shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                        st === 'published'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : st === 'draft'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-gray-200 bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {st}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#5C6460]">
+                    <span>Total: <strong className="text-[#152638]">{formatINR(p.totalPriceINR ?? p.priceMonthlyINR ?? 0)}</strong></span>
+                    <span>Validity: <strong className="text-[#151515]">{Number(p.validityDays) === 0 ? 'Unlimited' : `${p.validityDays ?? 30}d`}</strong></span>
+                    <span>Credits: <strong className="text-[#151515]">{p.credits?.jobCredits ?? 0}/{p.credits?.candidateViews ?? 0}/{p.credits?.hotJobCredits ?? 0}</strong></span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 border-t border-[#E2E6E3] pt-2">
+                    <button type="button" onClick={() => openEdit(p)} className="rounded border border-[#1E354D] px-2.5 py-1 text-[#1E354D]">Edit</button>
+                    <button type="button" onClick={() => toggleStatus(p)} className="rounded border border-[#E2E6E3] bg-white px-2.5 py-1">
+                      {st === 'published' ? 'Deactivate' : 'Publish'}
+                    </button>
+                    <button type="button" onClick={() => handleDeletePlan(p)} className="rounded border border-red-200 bg-white px-2.5 py-1 text-red-600">Delete</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[860px] text-left text-xs">
+              <thead className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-[#5C6460]">
+                <tr>
+                  <th className="whitespace-nowrap px-2 py-2.5 pr-3 font-semibold">Plan Name</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 font-semibold">Category</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Base Price</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">GST</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Total Price</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Validity</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Credits (J / C / H)</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Purchases</th>
+                  <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Status</th>
+                  <th className="whitespace-nowrap px-2 py-2.5 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p) => {
+                  const st = getPlanStatus(p);
+                  return (
+                    <tr key={p._id} className="border-b border-[#E2E6E3]/70 align-middle">
+                      <td className="whitespace-nowrap px-2 py-3 pr-3 font-semibold text-[#151515]">{p.name}</td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-[#5C6460]">{CATEGORY_LABELS[p.category] || p.category}</td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{formatINR(p.basePriceINR ?? p.priceMonthlyINR ?? 0)}</td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">
+                        {p.gstApplicable
+                          ? `${p.gstPercent ?? 0}% (${formatINR(p.gstAmountINR ?? 0)})`
+                          : '—'}
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-right font-semibold tabular-nums text-[#152638]">
+                        {formatINR(p.totalPriceINR ?? p.priceMonthlyINR ?? 0)}
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">{Number(p.validityDays) === 0 ? 'Unlimited' : `${p.validityDays ?? 30}d`}</td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">
+                        {p.credits?.jobCredits ?? 0} / {p.credits?.candidateViews ?? 0} / {p.credits?.hotJobCredits ?? 0}
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{p.purchaseCount ?? 0}</td>
+                      <td className="whitespace-nowrap py-3 pr-3 text-center">
+                        <span
+                          className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                            st === 'published'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : st === 'draft'
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-gray-200 bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {st}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-3">
+                        <div className="flex gap-1.5">
+                          <button type="button" onClick={() => openEdit(p)} className="rounded border border-[#1E354D] px-2 py-0.5 text-[#1E354D]">
+                            Edit
+                          </button>
+                          <button type="button" onClick={() => toggleStatus(p)} className="rounded border border-[#E2E6E3] px-2 py-0.5">
+                            {st === 'published' ? 'Deactivate' : 'Publish'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePlan(p)}
+                            className="rounded border border-red-200 px-2 py-0.5 text-red-600 hover:bg-red-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-5 rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:space-y-6 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-serif text-xl font-bold text-[#151515] sm:text-2xl">
-            Dynamic Pricing &amp; Subscription Management
-          </h2>
-          <p className="mt-1 text-xs text-[#5C6460]">
-            Manage employer plans, GST, validity, credits, and subscriptions. Published plans sync live to the Employer Pricing Page.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="w-full shrink-0 rounded-xl bg-[#1E354D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152638] sm:w-auto"
-        >
-          + Add New Plan
-        </button>
-      </div>
+      {!isSubscriptionsOnly && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-serif text-xl font-bold text-[#151515] sm:text-2xl">
+                Dynamic Pricing &amp; Subscription Management
+              </h2>
+              <p className="mt-1 text-xs text-[#5C6460]">
+                Manage employer plans, GST, validity, credits, and subscriptions. Published plans sync live to the Employer Pricing Page.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreate}
+              className="w-full shrink-0 rounded-xl bg-[#1E354D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152638] sm:w-auto"
+            >
+              + Add New Plan
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+            <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+              <p className="text-[11px] leading-snug text-[#5C6460]">Total / Active / Inactive</p>
+              <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
+                {overview?.totalPlans ?? 0} / <span className="text-[#152638]">{overview?.activePlans ?? 0}</span> / {overview?.inactivePlans ?? 0}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+              <p className="text-[11px] leading-snug text-[#5C6460]">Total Plans Purchased</p>
+              <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{overview?.totalPurchases ?? 0}</p>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+              <p className="text-[11px] leading-snug text-[#5C6460]">Active / Expired Subs</p>
+              <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
+                <span className="text-[#152638]">{overview?.activeSubscriptions ?? 0}</span> / {overview?.expiredSubscriptions ?? 0}
+              </p>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
+              <p className="text-[11px] leading-snug text-[#5C6460]">Subscription Revenue</p>
+              <p className="mt-1 font-sans text-lg font-semibold tabular-nums text-[#152638] sm:text-xl">
+                {formatINR(overview?.totalRevenueINR ?? 0)}
+              </p>
+            </div>
+          </div>
+        </>
+      )}
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
       {feedback && <div className="rounded-xl border border-[#1E354D]/30 bg-[#FFF4DC] p-3 text-xs text-[#152638]">{feedback}</div>}
-
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
-          <p className="text-[11px] leading-snug text-[#5C6460]">Total / Active / Inactive</p>
-          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
-            {overview?.totalPlans ?? 0} / <span className="text-[#152638]">{overview?.activePlans ?? 0}</span> / {overview?.inactivePlans ?? 0}
-          </p>
-        </div>
-        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
-          <p className="text-[11px] leading-snug text-[#5C6460]">Total Plans Purchased</p>
-          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">{overview?.totalPurchases ?? 0}</p>
-        </div>
-        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
-          <p className="text-[11px] leading-snug text-[#5C6460]">Active / Expired Subs</p>
-          <p className="mt-1 font-sans text-lg font-semibold tabular-nums sm:text-xl">
-            <span className="text-[#152638]">{overview?.activeSubscriptions ?? 0}</span> / {overview?.expiredSubscriptions ?? 0}
-          </p>
-        </div>
-        <div className="min-w-0 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 sm:p-3.5">
-          <p className="text-[11px] leading-snug text-[#5C6460]">Subscription Revenue</p>
-          <p className="mt-1 font-sans text-lg font-semibold tabular-nums text-[#152638] sm:text-xl">
-            {formatINR(overview?.totalRevenueINR ?? 0)}
-          </p>
-        </div>
-      </div>
 
       <div className="flex flex-col gap-3 border-b border-[#E2E6E3] pb-3.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -303,11 +535,11 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
         </div>
         <div className="flex w-full items-center gap-2 lg:w-auto lg:shrink-0">
           <input
-            placeholder="Search plans..."
+            placeholder={isSubscriptionsOnly ? 'Search company, user, or plan...' : 'Search plans...'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && loadAll()}
-            className="min-w-0 flex-1 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#1E354D] focus:outline-none lg:w-48 lg:flex-none lg:py-1.5"
+            className="min-w-0 flex-1 rounded-lg border border-[#E2E6E3] px-3 py-2 text-xs focus:border-[#1E354D] focus:outline-none lg:w-52 lg:flex-none lg:py-1.5"
           />
           <select
             value={statusFilter}
@@ -315,149 +547,66 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
             className="shrink-0 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-2 text-xs focus:border-[#1E354D] focus:outline-none lg:py-1.5"
           >
             <option value="all">All Status</option>
-            <option value="published">Published</option>
-            <option value="draft">Draft</option>
-            <option value="inactive">Inactive</option>
-            <option value="archived">Archived</option>
+            {isSubscriptionsOnly ? (
+              <>
+                <option value="active">Active</option>
+                <option value="expired">Expired</option>
+                <option value="cancelled">Cancelled</option>
+              </>
+            ) : (
+              <>
+                <option value="published">Published</option>
+                <option value="draft">Draft</option>
+                <option value="inactive">Inactive</option>
+                <option value="archived">Archived</option>
+              </>
+            )}
           </select>
         </div>
       </div>
 
       {section !== 'subscriptions' && (
-      <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-        <table className="w-full min-w-[860px] text-left text-xs">
-          <thead className="border-b border-[#E2E6E3] text-[#5C6460]">
-            <tr>
-              <th className="whitespace-nowrap py-2.5 pr-3 font-semibold">Plan Name</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 font-semibold">Category</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Base Price</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">GST</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Total Price</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Validity</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Credits (J / C / H)</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold">Purchases</th>
-              <th className="whitespace-nowrap py-2.5 pr-3 text-center font-semibold">Status</th>
-              <th className="whitespace-nowrap py-2.5 font-semibold">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {plans.map((p) => (
-              <tr key={p._id} className="border-b border-[#E2E6E3]/70 align-middle">
-                <td className="whitespace-nowrap py-3 pr-3 font-semibold text-[#151515]">{p.name}</td>
-                <td className="whitespace-nowrap py-3 pr-3 text-[#5C6460]">{CATEGORY_LABELS[p.category] || p.category}</td>
-                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{formatINR(p.basePriceINR ?? p.priceMonthlyINR ?? 0)}</td>
-                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">
-                  {p.gstApplicable
-                    ? `${p.gstPercent ?? 0}% (${formatINR(p.gstAmountINR ?? 0)})`
-                    : '—'}
-                </td>
-                <td className="whitespace-nowrap py-3 pr-3 text-right font-semibold tabular-nums text-[#152638]">
-                  {formatINR(p.totalPriceINR ?? p.priceMonthlyINR ?? 0)}
-                </td>
-                <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">{p.validityDays ?? 30}d</td>
-                <td className="whitespace-nowrap py-3 pr-3 text-center tabular-nums">
-                  {p.credits?.jobCredits ?? 0} / {p.credits?.candidateViews ?? 0} / {p.credits?.hotJobCredits ?? 0}
-                </td>
-                <td className="whitespace-nowrap py-3 pr-3 text-right tabular-nums">{p.purchaseCount ?? 0}</td>
-                <td className="whitespace-nowrap py-3 pr-3 text-center">
-                  <span
-                    className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                      (p.status || (p.isActive ? 'published' : 'inactive')) === 'published'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-gray-200 bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {p.status || (p.isActive ? 'published' : 'inactive')}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap py-3">
-                  <div className="flex gap-1.5">
-                    <button onClick={() => openEdit(p)} className="rounded border border-[#1E354D] px-2 py-0.5 text-[#1E354D]">
-                      Edit
-                    </button>
-                    <button onClick={() => duplicatePlan(p)} className="rounded border border-[#E2E6E3] px-2 py-0.5">
-                      Copy
-                    </button>
-                    <button onClick={() => toggleStatus(p)} className="rounded border border-[#E2E6E3] px-2 py-0.5">
-                      {(p.status || (p.isActive ? 'published' : 'inactive')) === 'published' ? 'Deactivate' : 'Publish'}
-                    </button>
-                    <button
-                      onClick={async () => {
-                        if (
-                          !window.confirm(
-                            `Delete plan "${p.name}"? This will remove it from Admin and prevent new purchases.`
-                          )
-                        ) {
-                          return;
-                        }
-                        try {
-                          await adminApi.delete(`/admin/plans/${p._id}`);
-                          loadAll();
-                        } catch (err: any) {
-                          window.alert(
-                            err?.response?.data?.message || 'Failed to delete plan.'
-                          );
-                        }
-                      }}
-                      className="rounded border border-red-200 px-2 py-0.5 text-red-600 hover:bg-red-50"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+        <div className="space-y-6">
+          {statusFilter === 'draft' ? (
+            renderPlanTable(draftPlans, 'Draft Plans', 'No draft plans found.')
+          ) : (
+            <>
+              {renderPlanTable(activeOrOtherPlans, 'Plans', 'No published or inactive plans match this filter.')}
+              {statusFilter === 'all' &&
+                draftPlans.length > 0 &&
+                renderPlanTable(draftPlans, 'Draft Plans', 'No draft plans saved.')}
+            </>
+          )}
+        </div>
       )}
 
       {section !== 'plans' && (
-      <div className="pt-4">
-        <h3 className="font-serif text-lg font-bold">Employer Subscriptions ({subscriptions.length})</h3>
-        {subscriptions.length === 0 ? (
-          <p className="mt-2 text-xs text-[#5C6460]">No subscriptions recorded yet.</p>
-        ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-xs">
-              <thead className="border-b border-[#E2E6E3] text-[#5C6460]">
-                <tr>
-                  <th className="py-2 pr-3">Company / User</th>
-                  <th className="py-2 pr-3">Plan Name</th>
-                  <th className="py-2 pr-3">Category</th>
-                  <th className="py-2 pr-3">Amount Paid</th>
-                  <th className="py-2 pr-3">GST</th>
-                  <th className="py-2 pr-3">Total Amount</th>
-                  <th className="py-2 pr-3">Purchase Date</th>
-                  <th className="py-2 pr-3">Expiry Date</th>
-                  <th className="py-2 pr-3">Credits (J/C/H)</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {subscriptions.map((s) => {
+        <div className={isSubscriptionsOnly ? 'space-y-3' : 'space-y-3 pt-4'}>
+          <h3 className="font-serif text-lg font-bold text-[#151515]">
+            Employer Subscriptions ({filteredSubscriptions.length})
+          </h3>
+          {filteredSubscriptions.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#E2E6E3] bg-[#F7F8F6] px-4 py-6 text-center text-xs text-[#5C6460]">
+              No subscriptions match your current filters.
+            </p>
+          ) : (
+            <>
+              <div className="space-y-2.5 md:hidden">
+                {filteredSubscriptions.map((s) => {
                   const snap = s.planSnapshot || {};
                   const credits = s.credits || {};
                   const baseAmt = snap.basePriceINR ?? snap.totalPriceINR ?? 0;
                   const gstAmt = snap.gstAmountINR ?? 0;
                   const totalAmt = snap.totalPriceINR ?? baseAmt + gstAmt;
                   return (
-                    <tr key={s._id} className="border-b border-[#E2E6E3]/70">
-                      <td className="py-2 pr-3 font-medium">{s.companyId?.name || s.userId?.fullName || '—'}</td>
-                      <td className="py-2 pr-3">{snap.name || s.planCode}</td>
-                      <td className="py-2 pr-3 capitalize">{(snap.category || s.category || '—').replace(/_/g, ' ')}</td>
-                      <td className="py-2 pr-3">{formatINR(baseAmt)}</td>
-                      <td className="py-2 pr-3">{formatINR(gstAmt)}</td>
-                      <td className="py-2 pr-3 font-semibold">{formatINR(totalAmt)}</td>
-                      <td className="py-2 pr-3">{s.startsAt || s.createdAt ? new Date(s.startsAt || s.createdAt).toLocaleDateString('en-IN') : '—'}</td>
-                      <td className="py-2 pr-3">{s.endsAt ? new Date(s.endsAt).toLocaleDateString('en-IN') : '—'}</td>
-                      <td className="py-2 pr-3">
-                        {(credits.jobTotal ?? 0)} / {(credits.candidateViewTotal ?? 0)} / {(credits.hotJobTotal ?? 0)}
-                      </td>
-                      <td className="py-2 pr-3">
+                    <div key={s._id} className="space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold text-[#151515]">{s.companyId?.name || s.userId?.fullName || '—'}</p>
+                          <p className="text-[11px] text-[#5C6460]">{snap.name || s.planCode}</p>
+                        </div>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${
                             s.status === 'active'
                               ? 'bg-emerald-50 text-emerald-700'
                               : s.status === 'expired'
@@ -467,20 +616,87 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
                         >
                           {s.status}
                         </span>
-                      </td>
-                      <td className="py-2">
-                        <button onClick={() => openSubDetail(s._id)} className="rounded border border-[#1E354D] px-2.5 py-0.5 text-[#1E354D] hover:bg-[#F7F8F6]">
-                          View / Manage
-                        </button>
-                      </td>
-                    </tr>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#5C6460]">
+                        <span>Total: <strong className="text-[#151515]">{formatINR(totalAmt)}</strong></span>
+                        <span>Expires: <strong className="text-[#151515]">{s.endsAt ? new Date(s.endsAt).toLocaleDateString('en-IN') : '—'}</strong></span>
+                        <span>Credits: <strong className="text-[#151515]">{credits.jobTotal ?? 0}/{credits.candidateViewTotal ?? 0}/{credits.hotJobTotal ?? 0}</strong></span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openSubDetail(s._id)}
+                        className="w-full rounded-lg border border-[#1E354D] bg-white px-3 py-1.5 font-semibold text-[#1E354D]"
+                      >
+                        View / Manage
+                      </button>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+              </div>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[980px] text-left text-xs">
+                  <thead className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-[#5C6460]">
+                    <tr>
+                      <th className="px-2 py-2.5 pr-3 font-semibold">Company / User</th>
+                      <th className="py-2.5 pr-3 font-semibold">Plan Name</th>
+                      <th className="py-2.5 pr-3 font-semibold">Category</th>
+                      <th className="py-2.5 pr-3 font-semibold">Amount Paid</th>
+                      <th className="py-2.5 pr-3 font-semibold">GST</th>
+                      <th className="py-2.5 pr-3 font-semibold">Total Amount</th>
+                      <th className="py-2.5 pr-3 font-semibold">Purchase Date</th>
+                      <th className="py-2.5 pr-3 font-semibold">Expiry Date</th>
+                      <th className="py-2.5 pr-3 font-semibold">Credits (J/C/H)</th>
+                      <th className="py-2.5 pr-3 font-semibold">Status</th>
+                      <th className="px-2 py-2.5 font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSubscriptions.map((s) => {
+                      const snap = s.planSnapshot || {};
+                      const credits = s.credits || {};
+                      const baseAmt = snap.basePriceINR ?? snap.totalPriceINR ?? 0;
+                      const gstAmt = snap.gstAmountINR ?? 0;
+                      const totalAmt = snap.totalPriceINR ?? baseAmt + gstAmt;
+                      return (
+                        <tr key={s._id} className="border-b border-[#E2E6E3]/70">
+                          <td className="px-2 py-2.5 pr-3 font-medium">{s.companyId?.name || s.userId?.fullName || '—'}</td>
+                          <td className="py-2.5 pr-3">{snap.name || s.planCode}</td>
+                          <td className="py-2.5 pr-3 capitalize">{(snap.category || s.category || '—').replace(/_/g, ' ')}</td>
+                          <td className="py-2.5 pr-3 tabular-nums">{formatINR(baseAmt)}</td>
+                          <td className="py-2.5 pr-3 tabular-nums">{formatINR(gstAmt)}</td>
+                          <td className="py-2.5 pr-3 font-semibold tabular-nums">{formatINR(totalAmt)}</td>
+                          <td className="py-2.5 pr-3">{s.startsAt || s.createdAt ? new Date(s.startsAt || s.createdAt).toLocaleDateString('en-IN') : '—'}</td>
+                          <td className="py-2.5 pr-3">{s.endsAt ? new Date(s.endsAt).toLocaleDateString('en-IN') : '—'}</td>
+                          <td className="py-2.5 pr-3 tabular-nums">
+                            {(credits.jobTotal ?? 0)} / {(credits.candidateViewTotal ?? 0)} / {(credits.hotJobTotal ?? 0)}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                s.status === 'active'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : s.status === 'expired'
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-red-50 text-red-700'
+                              }`}
+                            >
+                              {s.status}
+                            </span>
+                          </td>
+                          <td className="px-2 py-2.5">
+                            <button type="button" onClick={() => openSubDetail(s._id)} className="whitespace-nowrap rounded border border-[#1E354D] px-2.5 py-0.5 text-[#1E354D] hover:bg-[#F7F8F6]">
+                              View / Manage
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       {modalOpen && (
@@ -553,8 +769,8 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
                   onChange={(e) => setForm({ ...form, validityDays: Number(e.target.value) })}
                   className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-xs"
                 >
-                  {[15, 30, 60, 90, 180, 365].map((d) => (
-                    <option key={d} value={d}>{d} Days</option>
+                  {[0, 15, 30, 60, 90, 180, 365].map((d) => (
+                    <option key={d} value={d}>{d === 0 ? 'Unlimited (No Expiry)' : `${d} Days`}</option>
                   ))}
                 </select>
               </div>
@@ -641,14 +857,6 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
                   className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-xs"
                 />
               </div>
-              <label className="flex items-center gap-2 self-end pb-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={form.leadExtractionEnabled}
-                  onChange={(e) => setForm({ ...form, leadExtractionEnabled: e.target.checked })}
-                />
-                Enable Lead Extraction Access
-              </label>
               <div className="space-y-1">
                 <label htmlFor="plan-lead-credits" className="block text-xs font-medium text-[#5C6460]">
                   Lead Credits Allowed
@@ -692,100 +900,189 @@ export function DynamicPricingView({ section = 'all' }: { section?: 'all' | 'pla
         </div>
       )}
 
-      {selectedSub && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-serif text-xl font-bold text-[#151515]">Subscription Details</h3>
-                <p className="mt-1 text-xs text-[#5C6460]">
-                  {selectedSub.companyId?.name || selectedSub.userId?.fullName || '—'} • {selectedSub.planSnapshot?.name || selectedSub.planCode || '—'}
-                </p>
-              </div>
-              <span
-                className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                  selectedSub.status === 'active'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                    : selectedSub.status === 'expired' || selectedSub.status === 'cancelled'
-                      ? 'border-red-200 bg-red-50 text-red-700'
-                      : 'border-gray-200 bg-gray-100 text-gray-600'
-                }`}
-              >
-                {selectedSub.status || 'active'}
-              </span>
-            </div>
-
-            <div className="mt-4 grid gap-3 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-4 text-xs sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <p><span className="font-semibold text-[#151515]">Company / Employer:</span> <span className="text-[#5C6460]">{selectedSub.companyId?.name || selectedSub.userId?.fullName || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Email:</span> <span className="text-[#5C6460]">{selectedSub.companyId?.email || selectedSub.userId?.email || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Plan:</span> <span className="text-[#5C6460]">{selectedSub.planSnapshot?.name || selectedSub.planCode || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Category:</span> <span className="text-[#5C6460]">{CATEGORY_LABELS[selectedSub.planSnapshot?.category] || selectedSub.planSnapshot?.category || '—'}</span></p>
-              </div>
-              <div className="space-y-1.5">
-                <p><span className="font-semibold text-[#151515]">Amount Paid:</span> <span className="text-[#5C6460]">{formatINR(selectedSub.planSnapshot?.totalPriceINR ?? selectedSub.amountINR ?? 0)}</span></p>
-                <p><span className="font-semibold text-[#151515]">Start Date:</span> <span className="text-[#5C6460]">{selectedSub.startsAt ? new Date(selectedSub.startsAt).toLocaleDateString('en-IN') : '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Expiry Date:</span> <span className="text-[#5C6460]">{selectedSub.endsAt ? new Date(selectedSub.endsAt).toLocaleDateString('en-IN') : '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Validity:</span> <span className="text-[#5C6460]">{selectedSub.planSnapshot?.validityDays ?? 30} days</span></p>
-              </div>
-              {(selectedSub.paymentId || selectedSub.razorpayPaymentId || selectedSub.razorpayOrderId) && (
-                <div className="border-t border-[#E2E6E3] pt-2 sm:col-span-2 space-y-1">
-                  {(selectedSub.razorpayPaymentId || selectedSub.paymentId) && (
-                    <p><span className="font-semibold text-[#151515]">Payment ID:</span> <span className="font-mono text-[#5C6460]">{selectedSub.razorpayPaymentId || selectedSub.paymentId}</span></p>
-                  )}
-                  {selectedSub.razorpayOrderId && (
-                    <p><span className="font-semibold text-[#151515]">Order ID:</span> <span className="font-mono text-[#5C6460]">{selectedSub.razorpayOrderId}</span></p>
-                  )}
+      {selectedSub && (() => {
+        const creditBars = [
+          {
+            label: 'Job Credits',
+            used: Number(selectedSub.credits?.jobUsed ?? 0),
+            total: Number(selectedSub.credits?.jobTotal ?? 0),
+          },
+          {
+            label: 'Candidate Views',
+            used: Number(selectedSub.credits?.candidateViewUsed ?? 0),
+            total: Number(selectedSub.credits?.candidateViewTotal ?? 0),
+          },
+          {
+            label: 'Hot Job Credits',
+            used: Number(selectedSub.credits?.hotJobUsed ?? 0),
+            total: Number(selectedSub.credits?.hotJobTotal ?? 0),
+          },
+        ];
+        const paymentRef = selectedSub.razorpayPaymentId || selectedSub.paymentId || '';
+        const orderRef = selectedSub.razorpayOrderId || '';
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-4"
+            onClick={() => setSelectedSub(null)}
+          >
+            <div
+              className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E2E6E3] bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2E6E3] px-5 py-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-serif text-xl font-bold text-[#151515]">Subscription Details</h3>
+                    <span
+                      className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                        selectedSub.status === 'active'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : selectedSub.status === 'expired' || selectedSub.status === 'cancelled'
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-gray-200 bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {selectedSub.status || 'active'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-[#5C6460]">
+                    {selectedSub.companyId?.name || selectedSub.userId?.fullName || '—'} • {selectedSub.planSnapshot?.name || selectedSub.planCode || '—'}
+                  </p>
                 </div>
-              )}
-            </div>
-
-            <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-[#E2E6E3] bg-white p-3 text-xs sm:grid-cols-3">
-              <div>
-                <p className="text-[#5C6460]">Job Credits</p>
-                <p className="font-semibold text-[#151515]">{selectedSub.credits?.jobUsed ?? 0} / {selectedSub.credits?.jobTotal ?? 0}</p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSub(null)}
+                  aria-label="Close subscription details"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E6E3] text-[#5C6460] hover:bg-[#F7F8F6]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <div>
-                <p className="text-[#5C6460]">Candidate Views</p>
-                <p className="font-semibold text-[#151515]">{selectedSub.credits?.candidateViewUsed ?? 0} / {selectedSub.credits?.candidateViewTotal ?? 0}</p>
-              </div>
-              <div>
-                <p className="text-[#5C6460]">Hot Job Credits</p>
-                <p className="font-semibold text-[#151515]">{selectedSub.credits?.hotJobUsed ?? 0} / {selectedSub.credits?.hotJobTotal ?? 0}</p>
-              </div>
-            </div>
 
-            <form onSubmit={submitCreditAdjust} className="mt-4 space-y-2 border-t pt-4">
-              <h4 className="text-xs font-bold">Adjust Credits</h4>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <select value={creditForm.creditType} onChange={(e) => setCreditForm({ ...creditForm, creditType: e.target.value as any })} className="rounded-lg border px-2 py-1.5 text-xs">
-                  <option value="job">Job Credits</option>
-                  <option value="candidate_view">Candidate Views</option>
-                  <option value="hot_job">Hot Job Credits</option>
-                </select>
-                <select value={creditForm.adjustmentType} onChange={(e) => setCreditForm({ ...creditForm, adjustmentType: e.target.value as any })} className="rounded-lg border px-2 py-1.5 text-xs">
-                  <option value="add">Add</option>
-                  <option value="remove">Remove</option>
-                </select>
-                <input type="number" min={1} value={creditForm.quantity} onChange={(e) => setCreditForm({ ...creditForm, quantity: Number(e.target.value) })} className="rounded-lg border px-2 py-1.5 text-xs" />
+              <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+                {subError && <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-red-700">{subError}</div>}
+                {subFeedback && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700">{subFeedback}</div>}
+
+                <div className="grid gap-3 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <p><span className="font-semibold text-[#151515]">Company / User:</span> <span className="text-[#5C6460]">{selectedSub.companyId?.name || selectedSub.userId?.fullName || '—'}</span></p>
+                    <p className="break-all"><span className="font-semibold text-[#151515]">Email:</span> <span className="text-[#5C6460]">{selectedSub.companyId?.email || selectedSub.userId?.email || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Phone:</span> <span className="text-[#5C6460]">{selectedSub.companyId?.contactPhone || selectedSub.userId?.phone || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Plan:</span> <span className="font-semibold text-[#151515]">{selectedSub.planSnapshot?.name || selectedSub.planName || selectedSub.planCode || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Category:</span> <span className="text-[#5C6460]">{CATEGORY_LABELS[selectedSub.planSnapshot?.category] || String(selectedSub.planSnapshot?.category || selectedSub.planCode || '—').replace(/_/g, ' ')}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Invoice No:</span> <span className="font-mono text-[#5C6460]">{selectedSub.invoiceNumber || '—'}</span></p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <p><span className="font-semibold text-[#151515]">Base Price:</span> <span className="text-[#5C6460]">{formatINR(selectedSub.planSnapshot?.basePriceINR ?? selectedSub.basePriceINR ?? selectedSub.planSnapshot?.totalPriceINR ?? selectedSub.amountINR ?? 0)}</span></p>
+                    <p><span className="font-semibold text-[#151515]">GST:</span> <span className="text-[#5C6460]">{selectedSub.planSnapshot?.gstApplicable ? `${selectedSub.planSnapshot?.gstPercent ?? 18}% (${formatINR(selectedSub.planSnapshot?.gstAmountINR ?? 0)})` : 'N/A'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Total Paid:</span> <span className="font-semibold text-[#152638]">{formatINR(selectedSub.planSnapshot?.totalPriceINR ?? selectedSub.amountINR ?? 0)}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Payment Status:</span> <span className={`font-semibold capitalize ${(selectedSub.paymentStatus || '').toLowerCase() === 'paid' ? 'text-emerald-700' : 'text-amber-700'}`}>{selectedSub.paymentStatus || (selectedSub.razorpayPaymentId ? 'paid' : 'pending')}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Billing Cycle:</span> <span className="capitalize text-[#5C6460]">{selectedSub.billingCycle || 'monthly'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Start Date:</span> <span className="text-[#5C6460]">{selectedSub.startsAt ? new Date(selectedSub.startsAt).toLocaleDateString('en-IN') : '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Expiry Date:</span> <span className="text-[#5C6460]">{selectedSub.endsAt ? new Date(selectedSub.endsAt).toLocaleDateString('en-IN') : '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Validity:</span> <span className="text-[#5C6460]">{selectedSub.planSnapshot?.validityDays ?? selectedSub.validityDays ?? 30} days</span></p>
+                  </div>
+                </div>
+
+                {Array.isArray(selectedSub.planSnapshot?.features) && selectedSub.planSnapshot.features.length > 0 && (
+                  <div className="rounded-xl border border-[#E2E6E3] bg-white p-3.5">
+                    <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Included Plan Features</p>
+                    <ul className="grid gap-1 text-[11px] text-[#5C6460] sm:grid-cols-2">
+                      {selectedSub.planSnapshot.features.map((feat: string) => (
+                        <li key={feat} className="flex items-start gap-1.5">
+                          <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {(paymentRef || orderRef) && (
+                  <div className="space-y-2 rounded-xl border border-[#E2E6E3] bg-white p-3.5">
+                    {paymentRef && (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-[#5C6460]">Payment ID</span>
+                          <p className="truncate font-mono font-medium text-[#151515]">{String(paymentRef)}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyText(String(paymentRef), 'pay')}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E2E6E3] px-2.5 py-1 text-[11px] font-medium hover:border-[#1E354D]"
+                        >
+                          {copiedId === 'pay' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === 'pay' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    )}
+                    {orderRef && (
+                      <div className="flex items-center justify-between gap-2 border-t border-[#E2E6E3] pt-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-[#5C6460]">Order ID</span>
+                          <p className="truncate font-mono font-medium text-[#151515]">{String(orderRef)}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyText(String(orderRef), 'ord')}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E2E6E3] px-2.5 py-1 text-[11px] font-medium hover:border-[#1E354D]"
+                        >
+                          {copiedId === 'ord' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === 'ord' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {creditBars.map((bar) => {
+                    const pct = bar.total > 0 ? Math.min(100, Math.round((bar.used / bar.total) * 100)) : 0;
+                    return (
+                      <div key={bar.label} className="rounded-xl border border-[#E2E6E3] bg-white p-3">
+                        <p className="text-[11px] text-[#5C6460]">{bar.label}</p>
+                        <p className="mt-0.5 text-sm font-bold tabular-nums text-[#151515]">
+                          {bar.used} / {bar.total}
+                        </p>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E6E3]">
+                          <div className="h-full rounded-full bg-[#1E354D]" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={submitCreditAdjust} className="space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-4">
+                  <h4 className="font-bold text-[#151515]">Adjust Credits</h4>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <select value={creditForm.creditType} onChange={(e) => setCreditForm({ ...creditForm, creditType: e.target.value as any })} className="rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-2 text-xs">
+                      <option value="job">Job Credits</option>
+                      <option value="candidate_view">Candidate Views</option>
+                      <option value="hot_job">Hot Job Credits</option>
+                    </select>
+                    <select value={creditForm.adjustmentType} onChange={(e) => setCreditForm({ ...creditForm, adjustmentType: e.target.value as any })} className="rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-2 text-xs">
+                      <option value="add">Add</option>
+                      <option value="remove">Remove</option>
+                    </select>
+                    <input type="number" min={1} value={creditForm.quantity} onChange={(e) => setCreditForm({ ...creditForm, quantity: Number(e.target.value) })} className="rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-2 text-xs" />
+                  </div>
+                  <input required placeholder="Reason for credit adjustment" value={creditForm.reason} onChange={(e) => setCreditForm({ ...creditForm, reason: e.target.value })} className="w-full rounded-lg border border-[#E2E6E3] bg-white px-3 py-2 text-xs" />
+                  <button type="submit" className="rounded-lg bg-[#1E354D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152638]">Apply Adjustment</button>
+                </form>
+
+                <form onSubmit={submitExtendValidity} className="space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-4">
+                  <h4 className="font-bold text-[#151515]">Extend Validity</h4>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input required type="date" value={extendForm.newEndsAt} onChange={(e) => setExtendForm({ ...extendForm, newEndsAt: e.target.value })} className="w-full rounded-lg border border-[#E2E6E3] bg-white px-3 py-2 text-xs" />
+                    <input required placeholder="Reason for extending expiry" value={extendForm.reason} onChange={(e) => setExtendForm({ ...extendForm, reason: e.target.value })} className="w-full rounded-lg border border-[#E2E6E3] bg-white px-3 py-2 text-xs" />
+                  </div>
+                  <button type="submit" className="rounded-lg bg-[#1E354D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152638]">Update Expiry</button>
+                </form>
               </div>
-              <input required placeholder="Reason" value={creditForm.reason} onChange={(e) => setCreditForm({ ...creditForm, reason: e.target.value })} className="w-full rounded-lg border px-3 py-1.5 text-xs" />
-              <button type="submit" className="rounded-lg bg-[#1E354D] px-3 py-1.5 text-xs font-semibold text-white">Apply Adjustment</button>
-            </form>
-
-            <form onSubmit={submitExtendValidity} className="mt-4 space-y-2 border-t pt-4">
-              <h4 className="text-xs font-bold">Extend Validity</h4>
-              <input required type="date" value={extendForm.newEndsAt} onChange={(e) => setExtendForm({ ...extendForm, newEndsAt: e.target.value })} className="w-full rounded-lg border px-3 py-1.5 text-xs" />
-              <input required placeholder="Reason" value={extendForm.reason} onChange={(e) => setExtendForm({ ...extendForm, reason: e.target.value })} className="w-full rounded-lg border px-3 py-1.5 text-xs" />
-              <button type="submit" className="rounded-lg bg-[#1E354D] px-3 py-1.5 text-xs font-semibold text-white">Update Expiry</button>
-            </form>
-
-            <div className="mt-5 flex justify-end">
-              <button onClick={() => setSelectedSub(null)} className="rounded-xl border border-[#E2E6E3] px-4 py-2 text-xs">Close</button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

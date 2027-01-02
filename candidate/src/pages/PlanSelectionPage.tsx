@@ -67,9 +67,10 @@ function CategoryIcon({ icon }: { icon: 'sparkles' | 'briefcase' | 'users' | 'la
 
 const FREE_CANDIDATE_PLAN: ApiPlan = {
   code: 'candidate_free',
-  name: 'Free Plan',
+  name: 'Free Registration',
   audience: 'candidate',
   category: 'candidate',
+  shortDescription: 'Free account registration to search and apply for verified jobs.',
   basePriceINR: 0,
   gstApplicable: false,
   gstPercent: 0,
@@ -78,17 +79,18 @@ const FREE_CANDIDATE_PLAN: ApiPlan = {
   priceMonthlyINR: 0,
   validityDays: 0,
   features: [
-    'Unlimited job search & browsing',
-    '100% free job applications',
-    'Candidate profile & resume upload',
-    'Real-time application status tracking',
-    'Basic job alerts & notifications',
+    'Free Account Creation',
+    'Resume Upload + Profile Creation',
+    'Job Searching / Browsing',
+    'Job Application',
+    'Recruiter Coordination',
+    'Job Interview',
   ],
 };
 
 function readCachedPlans(audience: 'candidate' | 'employer'): ApiPlan[] | null {
   try {
-    const raw = sessionStorage.getItem(`essprout_plans_${audience}`);
+    const raw = sessionStorage.getItem(`essprout_plans_v2_${audience}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
@@ -125,17 +127,12 @@ export default function PlanSelectionPage() {
       .then((res) => {
         if (!active) return;
         const fetched: ApiPlan[] = Array.isArray(res.data?.data) ? res.data.data : [];
-        if (!isEmployer) {
-          const hasFreePlan = fetched.some(
-            (p) => Number(p.totalPriceINR ?? p.basePriceINR ?? p.priceMonthlyINR ?? 0) === 0
-          );
-          if (!hasFreePlan) {
-            fetched.unshift(FREE_CANDIDATE_PLAN);
-          }
+        if (!isEmployer && fetched.length === 0) {
+          fetched.push(FREE_CANDIDATE_PLAN);
         }
         setPlans(fetched);
         try {
-          sessionStorage.setItem(`essprout_plans_${targetAudience}`, JSON.stringify(fetched));
+          sessionStorage.setItem(`essprout_plans_v2_${targetAudience}`, JSON.stringify(fetched));
         } catch {
           // ignore storage quota errors
         }
@@ -231,6 +228,33 @@ export default function PlanSelectionPage() {
             </div>
           )}
 
+          <div className="mt-4 border-y border-[#E2E6E3]/80 py-3">
+            {totalPrice === 0 ? (
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-3xl font-bold text-[#151515]">Free</p>
+                <span className="text-xs font-medium text-[#5C6460]">
+                  {plan.validityDays && plan.validityDays > 0 ? `${plan.validityDays} Days` : 'No Expiry'}
+                </span>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-baseline gap-2">
+                  <p className="text-3xl font-bold tabular-nums text-[#151515]">{formatINR(totalPrice)}</p>
+                  {plan.validityDays && plan.validityDays > 0 && (
+                    <span className="text-xs font-semibold text-[#056B3C]">
+                      Validity: {plan.validityDays} Days
+                    </span>
+                  )}
+                </div>
+                {gstApplicable && gstAmount > 0 && (
+                  <p className="mt-0.5 text-[11px] tabular-nums text-[#5C6460]">
+                    {formatINR(basePrice)} + {formatINR(gstAmount)} (GST {gstPercent}%) = {formatINR(totalPrice)}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {Array.isArray(plan.features) && plan.features.length > 0 && (
             <ul className="mt-4 space-y-2">
               {plan.features.map((feat) => (
@@ -248,7 +272,7 @@ export default function PlanSelectionPage() {
           onClick={() => handleSelectPlan(plan)}
           className="mt-7 w-full rounded-xl bg-[#079B55] px-4 py-3 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
         >
-          {totalPrice === 0 ? 'Continue' : `Invest ${formatINR(totalPrice)}`}
+          {totalPrice === 0 ? 'Register Free' : `Get Started — ${formatINR(totalPrice)}`}
         </button>
       </div>
     );
@@ -283,7 +307,7 @@ export default function PlanSelectionPage() {
       <main className="mx-auto max-w-6xl px-6 py-12">
         <div className="text-center">
           <span className="inline-block rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-            {isEmployer ? 'Employer Plans' : 'Job Seeker Plans'}
+            {isEmployer ? 'Employer Plans' : 'I am Looking for a Job'}
           </span>
           <h1 className="mt-3 font-serif text-4xl font-bold text-[#151515]">
             {isEmployer ? 'Choose Your Employer Plan' : 'Choose Your Job Seeker Plan'}
@@ -291,7 +315,7 @@ export default function PlanSelectionPage() {
           <p className="mx-auto mt-2 max-w-2xl text-sm text-[#5C6460]">
             {isEmployer
               ? 'All pricing, GST, validity, and credit limits are dynamically managed by ESSPROUT Admin.'
-              : 'Job search and applications are always free. Upgrade to Premium for dedicated recruitment assistance.'}
+              : 'Start free with essential job search & applications, or upgrade to Premium Registration for resume writing, mock interviews, and confirmed interviews.'}
           </p>
         </div>
 

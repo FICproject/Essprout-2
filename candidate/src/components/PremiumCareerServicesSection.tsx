@@ -44,16 +44,51 @@ export function PremiumCareerServicesSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [premiumPlan, setPremiumPlan] = useState<{
+    name?: string;
+    basePriceINR?: number;
+    gstApplicable?: boolean;
+    gstAmountINR?: number;
+    totalPriceINR?: number;
+    validityDays?: number;
+    features?: string[];
+  } | null>(null);
   const user = getStoredUser();
+
+  const premBase = Number(premiumPlan?.basePriceINR ?? 299);
+  const premGst = premiumPlan ? (premiumPlan.gstApplicable ? Number(premiumPlan.gstAmountINR ?? Math.round(premBase * 0.18)) : 0) : 54;
+  const premTotal = Number(premiumPlan?.totalPriceINR ?? premBase + premGst);
+  const premDays = Number(premiumPlan?.validityDays ?? 60);
+  const premName = premiumPlan?.name || 'Premium Registration';
+  const premFeatures =
+    Array.isArray(premiumPlan?.features) && premiumPlan.features.length > 0
+      ? premiumPlan.features
+      : [
+          'Professional Resume Writing',
+          'Premium Resume Display',
+          'Priority Applicant',
+          'Recruiter Connection',
+          'Mock Interview',
+          'Confirmed Job Interview (Freshers/Entry Level - Minimum 2 Interviews in 60 Days; 1+ Years Experienced - Minimum 1 Interview in 60 Days)',
+        ];
 
   useEffect(() => {
     Promise.all([
       candidateApi.get('/payments/career-services/catalog'),
+      candidateApi.get('/payments/plans?audience=candidate').catch(() => null),
       user ? candidateApi.get('/payments/me').catch(() => null) : Promise.resolve(null),
       user ? candidateApi.get('/candidates/me').catch(() => null) : Promise.resolve(null),
     ])
-      .then(([catRes, meRes, profRes]) => {
+      .then(([catRes, plansRes, meRes, profRes]) => {
         setCatalog(catRes.data?.data ?? []);
+        const candPlans = Array.isArray(plansRes?.data?.data) ? plansRes.data.data : [];
+        const matched =
+          candPlans.find((p: { code?: string }) => p.code === 'candidate_premium') ||
+          candPlans.find((p: { totalPriceINR?: number; basePriceINR?: number }) =>
+            Number(p.totalPriceINR ?? p.basePriceINR ?? 0) > 0
+          ) ||
+          null;
+        if (matched) setPremiumPlan(matched);
         const meData = meRes?.data?.data;
         setOrders(meData?.serviceOrders ?? []);
         const hasActiveSub = Boolean(
@@ -141,13 +176,18 @@ export function PremiumCareerServicesSection() {
         <div className={`mt-8 rounded-2xl border p-6 ${isPremiumActive ? 'border-[#079B55]/50 bg-[#E6F5ED]/40' : 'border-[#079B55]/30 bg-white'}`}>
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
-              <h3 className="font-serif text-2xl font-bold text-[#151515]">Candidate Premium</h3>
+              <h3 className="font-serif text-2xl font-bold text-[#151515]">{premName}</h3>
               <p className="mt-1 text-sm text-[#5C6460]">
-                Priority profile visibility, instant job alerts, and application insights.
+                Validity: {premDays} Days • Professional resume writing, mock interview &amp; confirmed interviews.
               </p>
             </div>
             <div className="text-left sm:text-right">
-              <p className="text-2xl font-bold text-[#151515]">{formatINR(299)} / month</p>
+              <p className="text-2xl font-bold tabular-nums text-[#151515]">{formatINR(premTotal)}</p>
+              <p className="text-xs tabular-nums text-[#5C6460]">
+                {premGst > 0
+                  ? `${formatINR(premBase)} + ${formatINR(premGst)} (GST) = ${formatINR(premTotal)}`
+                  : `Validity: ${premDays} Days`}
+              </p>
               {isPremiumActive ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
                   <button
@@ -168,14 +208,22 @@ export function PremiumCareerServicesSection() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleOrder('candidate_premium', 299)}
+                  onClick={() => handleOrder('candidate_premium', premTotal)}
                   className="mt-2 rounded-lg bg-[#079B55] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#056B3C]"
                 >
-                  Upgrade to Premium
+                  Upgrade to {premName}
                 </button>
               )}
             </div>
           </div>
+          <ul className="mt-4 grid gap-2 border-t border-[#079B55]/20 pt-4 text-xs text-[#151515] sm:grid-cols-2">
+            {premFeatures.map((feat) => (
+              <li key={feat} className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#079B55]" />
+                <span>{feat}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
         <h3 className="mt-10 font-serif text-2xl font-bold text-[#151515]">Optional Career Services</h3>

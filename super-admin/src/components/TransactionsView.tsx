@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Download, RefreshCw, Search, Share2, X } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@essprout/utils';
 import { adminApi } from '../lib/api';
 
@@ -106,9 +106,37 @@ function formatBillingCycle(cycle?: string | null): string {
   return cycle.charAt(0).toUpperCase() + cycle.slice(1);
 }
 
+function getTransactionRefLabel(tx: TransactionRecord): string {
+  if (tx.transactionType === 'hot_job_upgrade' || tx.purpose === 'hot_job') {
+    return 'Hot Job Upgrade Reference';
+  }
+  if (tx.transactionType === 'job_posting') {
+    return 'Job Posting Reference';
+  }
+  if (tx.purpose === 'career_service') {
+    return 'Career Service Reference';
+  }
+  if (tx.purpose === 'candidate_premium') {
+    return 'Candidate Premium Reference';
+  }
+  if (tx.purpose === 'company_subscription' || tx.transactionType === 'subscription') {
+    return 'Subscription Reference';
+  }
+  return 'Transaction Reference';
+}
+
 function csvCell(value: unknown): string {
   const str = String(value ?? '').replace(/"/g, '""');
   return `"${str}"`;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function TransactionsView() {
@@ -117,8 +145,13 @@ export function TransactionsView() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
   const [selectedTx, setSelectedTx] = useState<TransactionRecord | null>(null);
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setShareState('idle');
+  }, [selectedTx?._id]);
 
   const loadTransactions = useCallback(() => {
     setLoading(true);
@@ -241,6 +274,128 @@ export function TransactionsView() {
     URL.revokeObjectURL(url);
   };
 
+  const buildReceiptText = (tx: TransactionRecord) => {
+    const paidTimestamp = tx.paidAt || (tx.status === 'paid' ? tx.purchasedAt : undefined) || tx.createdAt;
+    const planLabel = tx.planName || String(tx.purpose || '').replace(/_/g, ' ');
+    return [
+      'ESSPROUT Payment Receipt',
+      `Invoice: ${tx.invoiceNumber || '—'}`,
+      `Name: ${getBuyerName(tx)}`,
+      getBuyerEmail(tx) ? `Email: ${getBuyerEmail(tx)}` : null,
+      getCompanyName(tx) ? `Company: ${getCompanyName(tx)}` : null,
+      `Member Type: ${getUserTypeLabel(tx)}`,
+      `Plan / Service: ${planLabel}`,
+      `Amount Paid: ${formatINR(tx.amountINR ?? 0)}`,
+      `Status: ${getStatusLabel(tx.status)}`,
+      tx.razorpayPaymentId ? `Payment ID: ${tx.razorpayPaymentId}` : null,
+      tx.razorpayOrderId ? `Order ID: ${tx.razorpayOrderId}` : null,
+      paidTimestamp ? `Paid At (IST): ${formatDateTimeIST(paidTimestamp)}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const handleDownloadReceipt = (tx: TransactionRecord) => {
+    const paidTimestamp = tx.paidAt || (tx.status === 'paid' ? tx.purchasedAt : undefined) || tx.createdAt;
+    const planLabel = tx.planName || String(tx.purpose || '').replace(/_/g, ' ');
+    const safeInvoice = (tx.invoiceNumber || tx._id || 'receipt').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Receipt ${escapeHtml(tx.invoiceNumber || safeInvoice)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #151515; background: #F7F8F6; margin: 0; padding: 32px 16px; }
+    .card { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #E2E6E3; border-radius: 16px; padding: 32px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #E2E6E3; padding-bottom: 16px; gap: 16px; }
+    .brand { font-size: 20px; font-weight: 700; color: #1E354D; margin: 0; }
+    .sub { font-size: 12px; color: #5C6460; margin: 4px 0 0; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; font-size: 11px; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; margin-top: 20px; font-size: 13px; }
+    .label { color: #5C6460; font-size: 11px; margin-bottom: 2px; }
+    .val { font-weight: 600; word-break: break-word; }
+    .amount-box { margin-top: 24px; padding: 16px; border-radius: 12px; background: #F7F8F6; display: flex; justify-content: space-between; align-items: center; }
+    .amount { font-size: 22px; font-weight: 700; color: #1E354D; }
+    .footer { margin-top: 24px; font-size: 11px; color: #5C6460; text-align: center; }
+    @media print { body { background: #fff; padding: 0; } .card { border: none; padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div>
+        <h1 class="brand">ESSPROUT Payment Receipt</h1>
+        <p class="sub">Invoice: ${escapeHtml(tx.invoiceNumber || '—')}</p>
+      </div>
+      <span class="badge">${escapeHtml(getStatusLabel(tx.status))}</span>
+    </div>
+    <div class="grid">
+      <div><div class="label">Name</div><div class="val">${escapeHtml(getBuyerName(tx))}</div></div>
+      <div><div class="label">Member Type</div><div class="val">${escapeHtml(getUserTypeLabel(tx))}</div></div>
+      <div><div class="label">Email</div><div class="val">${escapeHtml(getBuyerEmail(tx) || '—')}</div></div>
+      <div><div class="label">Phone</div><div class="val">${escapeHtml(getBuyerPhone(tx) || '—')}</div></div>
+      ${getCompanyName(tx) ? `<div><div class="label">Company</div><div class="val">${escapeHtml(getCompanyName(tx))}</div></div>` : ''}
+      <div><div class="label">Plan / Service</div><div class="val">${escapeHtml(planLabel)}</div></div>
+      <div><div class="label">Purpose</div><div class="val">${escapeHtml(String(tx.purpose || '').replace(/_/g, ' '))}</div></div>
+      <div><div class="label">Billing Cycle</div><div class="val">${escapeHtml(formatBillingCycle(tx.billingCycle) || '—')}</div></div>
+      <div><div class="label">${escapeHtml(getTransactionRefLabel(tx))}</div><div class="val">${escapeHtml(tx.razorpayOrderId || '—')}</div></div>
+      <div><div class="label">Razorpay Payment ID</div><div class="val">${escapeHtml(tx.razorpayPaymentId || '—')}</div></div>
+      <div><div class="label">Transaction Created (IST)</div><div class="val">${escapeHtml(tx.createdAt ? formatDateTimeIST(tx.createdAt) : '—')}</div></div>
+      <div><div class="label">Paid / Completed (IST)</div><div class="val">${escapeHtml(paidTimestamp ? formatDateTimeIST(paidTimestamp) : '—')}</div></div>
+    </div>
+    <div class="amount-box">
+      <span style="font-size:13px;font-weight:600;color:#5C6460;">Total Paid</span>
+      <span class="amount">${escapeHtml(formatINR(tx.amountINR ?? 0))}</span>
+    </div>
+    <p class="footer">This is a computer-generated receipt from ESSPROUT.</p>
+  </div>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `essprout-receipt-${safeInvoice}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleShareReceipt = async (tx: TransactionRecord) => {
+    const text = buildReceiptText(tx);
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: `ESSPROUT Receipt ${tx.invoiceNumber || ''}`.trim(),
+          text,
+        });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setShareState('copied');
+        window.setTimeout(() => setShareState('idle'), 2500);
+        return;
+      }
+      setShareState('error');
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          setShareState('copied');
+          window.setTimeout(() => setShareState('idle'), 2500);
+          return;
+        }
+      } catch {
+        // fall through
+      }
+      setShareState('error');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -293,7 +448,7 @@ export function TransactionsView() {
           <p className="mt-1 font-sans text-lg font-semibold lining-nums tabular-nums text-[#1E354D] sm:text-xl">
             {formatINR(counts.totalCollected)}
           </p>
-          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">All plan &amp; service orders</p>
+          <p className="mt-1 text-[10px] leading-snug text-[#5C6460] sm:text-[11px]">All plan &amp; service payments</p>
         </div>
         <div className="min-w-0 rounded-2xl border border-[#E2E6E3] bg-white p-3.5 sm:p-4">
           <p className="text-[11px] text-[#5C6460] sm:text-xs">Refunded ({counts.refundedCount})</p>
@@ -331,7 +486,7 @@ export function TransactionsView() {
 
       <div className="rounded-2xl border border-[#E2E6E3] bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-3 border-b border-[#E2E6E3] pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
             {(
               [
                 ['all', `All (${counts.total})`],
@@ -344,7 +499,7 @@ export function TransactionsView() {
                 key={key}
                 type="button"
                 onClick={() => setUserTypeFilter(key)}
-                className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold transition sm:px-3.5 sm:text-xs ${
+                className={`flex h-9 items-center justify-center whitespace-nowrap rounded-full px-3 text-[11px] font-semibold transition sm:h-auto sm:px-3.5 sm:py-1.5 sm:text-xs ${
                   userTypeFilter === key
                     ? 'bg-[#1E354D] text-white'
                     : 'border border-[#E2E6E3] bg-white text-[#5C6460] hover:text-[#151515]'
@@ -355,21 +510,21 @@ export function TransactionsView() {
             ))}
           </div>
 
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            <div className="relative min-w-0 flex-1 sm:w-60 sm:flex-none">
+          <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-row sm:items-center">
+            <div className="relative min-w-0 sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5C6460]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name, plan, invoice, ID..."
-                className="w-full rounded-xl border border-[#E2E6E3] py-2 pl-8 pr-3 text-xs focus:border-[#1E354D] focus:outline-none sm:py-1.5"
+                className="h-9 w-full rounded-xl border border-[#E2E6E3] bg-white pl-8 pr-3 text-xs focus:border-[#1E354D] focus:outline-none sm:h-8"
               />
             </div>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-xs font-medium text-[#151515] focus:border-[#1E354D] focus:outline-none sm:w-auto sm:py-1.5"
+              className="h-9 w-full rounded-xl border border-[#E2E6E3] bg-white px-3 text-xs font-medium text-[#151515] focus:border-[#1E354D] focus:outline-none sm:h-8 sm:w-auto"
             >
               <option value="all">All Statuses</option>
               <option value="paid">Paid</option>
@@ -460,7 +615,7 @@ export function TransactionsView() {
                   <th className="py-2.5 pr-3 font-semibold">Plan Purchased</th>
                   <th className="py-2.5 pr-3 font-semibold">Amount</th>
                   <th className="py-2.5 pr-3 font-semibold">Status</th>
-                  <th className="py-2.5 pr-3 font-semibold">Payment / Order ID</th>
+                  <th className="py-2.5 pr-3 font-semibold">Payment / Reference ID</th>
                   <th className="py-2.5 font-semibold">Date &amp; Time (IST)</th>
                 </tr>
               </thead>
@@ -662,7 +817,7 @@ export function TransactionsView() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[#5C6460]">Razorpay Order ID</dt>
+                <dt className="text-[#5C6460]">{getTransactionRefLabel(selectedTx)}</dt>
                 <dd className="mt-0.5 break-all font-mono text-[11px] text-[#151515]">
                   {selectedTx.razorpayOrderId || '—'}
                 </dd>
@@ -674,7 +829,7 @@ export function TransactionsView() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[#5C6460]">Order Created (IST)</dt>
+                <dt className="text-[#5C6460]">Transaction Created (IST)</dt>
                 <dd className="mt-0.5 font-medium text-[#151515]">
                   {selectedTx.createdAt ? formatDateTimeIST(selectedTx.createdAt) : '—'}
                 </dd>
@@ -698,6 +853,40 @@ export function TransactionsView() {
                 </div>
               )}
             </dl>
+
+            {selectedTx.status === 'paid' && (
+              <div className="mt-5 flex flex-col gap-2 border-t border-[#E2E6E3] pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-[11px] text-[#5C6460]">
+                  {shareState === 'copied'
+                    ? 'Receipt details copied to clipboard.'
+                    : shareState === 'error'
+                    ? 'Could not share receipt details on this browser.'
+                    : 'Share or save a copy of this paid receipt.'}
+                </span>
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                  <button
+                    type="button"
+                    onClick={() => handleShareReceipt(selectedTx)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#E2E6E3] bg-white px-3 text-xs font-semibold text-[#151515] hover:bg-[#F7F8F6]"
+                  >
+                    {shareState === 'copied' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Share2 className="h-3.5 w-3.5" />
+                    )}
+                    {shareState === 'copied' ? 'Copied' : 'Share'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadReceipt(selectedTx)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#1E354D] px-3 text-xs font-semibold text-white hover:bg-[#152638]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Receipt
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

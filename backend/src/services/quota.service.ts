@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
-import { Subscription } from '../database/models/Subscription.js';
-import type { IJob } from '../database/models/Job.js';
+import { Subscription, SubscriptionPlan } from '../database/models/Subscription.js';
+import { JobModel, type IJob } from '../database/models/Job.js';
 
 export function roundINR(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -40,11 +40,175 @@ export interface EmployerQuotaSummary {
 const JOB_POSTING_CATEGORIES = new Set(['job_posting', 'combo']);
 const CANDIDATE_ACCESS_CATEGORIES = new Set(['candidate_access', 'combo']);
 
+export function parseJobCreditsFromPlanName(name: string | undefined, category: string): number {
+  if (!name || !JOB_POSTING_CATEGORIES.has(category)) return 0;
+  const match = name.match(/\b(\d+)\s+job\s+postings?\b/i);
+  if (match) {
+    const val = Number(match[1]);
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  }
+  return 0;
+}
+
+export async function reconcileSubscriptionsCredits(subs: any[], companyId?: string | mongoose.Types.ObjectId) {
+  if (!subs.length) return subs;
+
+  const planIds = Array.from(
+    new Set(subs.map((s) => (s.planId ? String(s.planId) : '')).filter(Boolean))
+  );
+  const planCodes = Array.from(
+    new Set(subs.map((s) => (s.planCode ? String(s.planCode) : '')).filter(Boolean))
+  );
+
+  const plans =
+    planIds.length || planCodes.length
+      ? await SubscriptionPlan.find({
+          $or: [
+            ...(planIds.length ? [{ _id: { $in: planIds } }] : []),
+            ...(planCodes.length ? [{ code: { $in: planCodes } }] : []),
+          ],
+        }).lean()
+      : [];
+
+  const planById = new Map<string, any>();
+  const planByCode = new Map<string, any>();
+  for (const p of plans) {
+    planById.set(String(p._id), p);
+    if (p.code) planByCode.set(String(p.code).toLowerCase(), p);
+  }
+
+  // Load non-draft, non-deleted jobs for this company if available to compute live usage accurately
+  const companyJobs = companyId
+    ? await JobModel.find({
+        companyId,
+        isDeleted: false,
+        status: { $ne: 'draft' },
+      })
+        .select('_id subscriptionId createdAt publishedAt')
+        .lean()
+    : [];
+
+  const now = new Date();
+  const activeJobSubs = subs.filter((s) => {
+    const cat = String(s.planSnapshot?.category ?? planById.get(String(s.planId))?.category ?? planByCode.get(String(s.planCode).toLowerCase())?.category ?? 'job_posting');
+    return (
+      s.status === 'active' &&
+      s.paymentStatus === 'paid' &&
+      (!s.endsAt || new Date(s.endsAt) >= now) &&
+      JOB_POSTING_CATEGORIES.has(cat)
+    );
+  });
+
+  const reconciled = [];
+  for (const s of subs) {
+    const matchedPlan =
+      (s.planId ? planById.get(String(s.planId)) : undefined) ||
+      (s.planCode ? planByCode.get(String(s.planCode).toLowerCase()) : undefined);
+    const category = String(s.planSnapshot?.category ?? matchedPlan?.category ?? 'job_posting');
+    const isJobPlan = JOB_POSTING_CATEGORIES.has(category);
+    const planName = String(s.planSnapshot?.name ?? matchedPlan?.name ?? s.planCode ?? '');
+
+    const snapshotCredits = s.planSnapshot?.credits || {};
+    const planCredits = matchedPlan?.credits || {};
+    const existingCredits = s.credits || {};
+
+    let jobTotal = Number(existingCredits.jobTotal ?? 0);
+    if (isJobPlan && jobTotal <= 0) {
+      jobTotal =
+        Number(snapshotCredits.jobCredits ?? 0) ||
+        Number(planCredits.jobCredits ?? 0) ||
+        parseJobCreditsFromPlanName(planName, category);
+    }
+
+    const candidateViewTotal =
+      Number(existingCredits.candidateViewTotal ?? 0) ||
+      Number(snapshotCredits.candidateViews ?? 0) ||
+      Number(planCredits.candidateViews ?? 0);
+    const hotJobTotal =
+      Number(existingCredits.hotJobTotal ?? 0) ||
+      Number(snapshotCredits.hotJobCredits ?? 0) ||
+      Number(planCredits.hotJobCredits ?? 0);
+    const leadTotal =
+      Number(existingCredits.leadTotal ?? 0) ||
+      Number(snapshotCredits.leadCredits ?? 0) ||
+      Number(planCredits.leadCredits ?? 0);
+
+    const existingJobIds = Array.isArray(s.jobIds) ? s.jobIds.map((id: any) => String(id)) : [];
+    const jobIdSet = new Set<string>(existingJobIds);
+    let jobUsed = Number(existingCredits.jobUsed ?? 0);
+
+    if (isJobPlan && companyJobs.length > 0) {
+      const subIdStr = String(s._id);
+      const startMs = s.startsAt ? new Date(s.startsAt).getTime() : 0;
+      const endMs = s.endsAt ? new Date(s.endsAt).getTime() : Number.MAX_SAFE_INTEGER;
+      const isSingleActiveJobSub = activeJobSubs.length === 1 && String(activeJobSubs[0]._id) === subIdStr;
+
+      for (const j of companyJobs) {
+        const jId = String(j._id);
+        if (j.subscriptionId && String(j.subscriptionId) === subIdStr) {
+          jobIdSet.add(jId);
+        } else if (!j.subscriptionId && isSingleActiveJobSub) {
+          const jTime = new Date(j.publishedAt || j.createdAt || now).getTime();
+          if (jTime >= startMs - 60000 && jTime <= endMs) {
+            jobIdSet.add(jId);
+          }
+        }
+      }
+      jobUsed = Math.max(jobUsed, jobIdSet.size);
+    }
+
+    const updatedCredits = {
+      jobTotal,
+      jobUsed,
+      candidateViewTotal,
+      candidateViewUsed: Number(existingCredits.candidateViewUsed ?? 0),
+      hotJobTotal,
+      hotJobUsed: Number(existingCredits.hotJobUsed ?? 0),
+      leadTotal,
+      leadUsed: Number(existingCredits.leadUsed ?? 0),
+    };
+
+    const needsPersist =
+      updatedCredits.jobTotal !== Number(existingCredits.jobTotal ?? 0) ||
+      updatedCredits.jobUsed !== Number(existingCredits.jobUsed ?? 0) ||
+      updatedCredits.candidateViewTotal !== Number(existingCredits.candidateViewTotal ?? 0) ||
+      updatedCredits.hotJobTotal !== Number(existingCredits.hotJobTotal ?? 0) ||
+      updatedCredits.leadTotal !== Number(existingCredits.leadTotal ?? 0);
+
+    if (needsPersist && s._id) {
+      await Subscription.updateOne(
+        { _id: s._id },
+        {
+          $set: {
+            credits: updatedCredits,
+            ...(jobIdSet.size > existingJobIds.length
+              ? { jobIds: Array.from(jobIdSet).map((id) => new mongoose.Types.ObjectId(id)) }
+              : {}),
+          },
+        }
+      ).catch(() => {});
+    }
+
+    reconciled.push({
+      ...s,
+      credits: updatedCredits,
+      jobIds: Array.from(jobIdSet),
+      planSnapshot: {
+        ...(s.planSnapshot || {}),
+        name: s.planSnapshot?.name || matchedPlan?.name || s.planCode,
+        category,
+      },
+    });
+  }
+
+  return reconciled;
+}
+
 export async function getEmployerQuotaSummary(
   companyId: string | mongoose.Types.ObjectId
 ): Promise<EmployerQuotaSummary> {
   const now = new Date();
-  const subs = await Subscription.find({
+  const rawSubs = await Subscription.find({
     companyId,
     status: 'active',
     paymentStatus: 'paid',
@@ -52,6 +216,8 @@ export async function getEmployerQuotaSummary(
   })
     .sort({ endsAt: 1, createdAt: 1 })
     .lean();
+
+  const subs = await reconcileSubscriptionsCredits(rawSubs, companyId);
 
   let totalQuota = 0;
   let usedQuota = 0;
@@ -71,10 +237,12 @@ export async function getEmployerQuotaSummary(
     const jobRemaining = Math.max(0, jobTotal - jobUsed);
     const candidateViewTotal = Number(s.credits?.candidateViewTotal ?? 0);
     const candidateViewUsed = Number(s.credits?.candidateViewUsed ?? 0);
-    const jobIds = Array.isArray(s.jobIds) ? s.jobIds.map((id) => id.toString()) : [];
+    const jobIds = Array.isArray(s.jobIds) ? s.jobIds.map((id: any) => id.toString()) : [];
 
     if (isJobPlan && jobTotal > 0) hasJobPostingPlan = true;
-    if (isCandidatePlan || candidateViewTotal > 0) hasCandidateAccessPlan = true;
+    if (isCandidatePlan && (candidateViewTotal > 0 || Number(s.credits?.leadTotal ?? 0) > 0)) {
+      hasCandidateAccessPlan = true;
+    }
 
     totalQuota += jobTotal;
     usedQuota += jobUsed;
@@ -129,7 +297,18 @@ export async function consumeJobQuotaAtomically(
   companyId: string | mongoose.Types.ObjectId,
   jobId: mongoose.Types.ObjectId
 ) {
+  // Reconcile legacy subscriptions and unlinked non-draft jobs first so quota is strictly enforced
   const now = new Date();
+  const rawSubs = await Subscription.find({
+    companyId,
+    status: 'active',
+    paymentStatus: 'paid',
+    endsAt: { $gte: now },
+  }).lean();
+  if (rawSubs.length > 0) {
+    await reconcileSubscriptionsCredits(rawSubs, companyId);
+  }
+
   const sub = await Subscription.findOneAndUpdate(
     {
       companyId,

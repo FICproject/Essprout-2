@@ -2,8 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { formatDateTimeIST } from '@essprout/utils';
 import { COMPANY_VERIFICATION_TRANSITIONS } from '@essprout/constants';
 import type { CompanyVerificationStatus } from '@essprout/types';
-import { Building2, MapPin, Users, Briefcase, CheckCircle2, X, Search, FileText, Download, Eye } from 'lucide-react';
+import { Building2, MapPin, Users, Briefcase, CheckCircle2, X, Search, FileText, Download, Eye, RefreshCw } from 'lucide-react';
 import { adminApi } from '../lib/api';
+import {
+  downloadDocFile,
+  getPreviewBlobUrl,
+  isImageDocUrl,
+  isPdfDocUrl,
+  revokePreviewUrl,
+  type PreviewUrlResult,
+} from '../lib/docPreview';
 
 interface CompanyRow {
   _id: string;
@@ -41,17 +49,31 @@ export function EmployersView() {
   }, [feedback]);
   const [detail, setDetail] = useState<any>(null);
   const [previewDoc, setPreviewDoc] = useState<{ label: string; url: string } | null>(null);
+  const [previewResolved, setPreviewResolved] = useState<PreviewUrlResult | null>(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadCompanies = () => {
+  useEffect(() => {
+    if (!previewDoc?.url) {
+      setPreviewResolved(null);
+      return;
+    }
+    const next = getPreviewBlobUrl(previewDoc.url);
+    setPreviewResolved(next);
+    return () => revokePreviewUrl(next);
+  }, [previewDoc?.url]);
+
+  const loadCompanies = (showToast = false) => {
     setLoading(true);
     setError('');
-    const params: Record<string, string> = {};
+    const params: Record<string, string | number> = { _t: Date.now() };
     if (statusFilter) params.status = statusFilter;
     adminApi
       .get('/admin/companies', { params })
-      .then((res) => setCompanies(res.data?.data ?? []))
+      .then((res) => {
+        setCompanies(res.data?.data ?? []);
+        if (showToast) setFeedback('Employer list refreshed.');
+      })
       .catch((err) => setError(err?.response?.data?.message || 'Failed to load companies.'))
       .finally(() => setLoading(false));
   };
@@ -169,9 +191,12 @@ export function EmployersView() {
               <option value="suspended">Suspended</option>
             </select>
             <button
-              onClick={loadCompanies}
-              className="shrink-0 whitespace-nowrap rounded-xl border border-[#E2E6E3] px-4 py-2 text-sm font-medium hover:border-[#1E354D]"
+              type="button"
+              onClick={() => loadCompanies(true)}
+              disabled={loading}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E2E6E3] px-4 py-2 text-sm font-medium hover:border-[#1E354D] disabled:opacity-60"
             >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
           </div>
@@ -213,10 +238,10 @@ export function EmployersView() {
                 .map((c) => {
                 const statusColor =
                   c.verificationStatus === 'approved'
-                    ? 'bg-[#FFF4DC] text-[#152638]'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : c.verificationStatus === 'rejected' || c.verificationStatus === 'suspended'
-                    ? 'bg-red-50 text-red-700'
-                    : 'bg-amber-50 text-amber-800';
+                    ? 'bg-red-50 text-red-700 border border-red-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200';
                 return (
                   <div
                     key={c._id}
@@ -319,7 +344,16 @@ export function EmployersView() {
                       <h2 className="truncate font-serif text-base font-bold text-[#151515] sm:text-xl">
                         {detail.company.name}
                       </h2>
-                      <span className="shrink-0 rounded-full bg-[#FFF4DC] px-2 py-0.5 text-[10px] font-semibold capitalize text-[#152638]">
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold capitalize ${
+                          detail.company.verificationStatus === 'approved'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : detail.company.verificationStatus === 'rejected' ||
+                              detail.company.verificationStatus === 'suspended'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
                         {String(detail.company.verificationStatus || '').replace(/_/g, ' ')}
                       </span>
                     </div>
@@ -340,83 +374,89 @@ export function EmployersView() {
             </div>
 
             {/* Scrollable body */}
-            <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 sm:space-y-4 sm:p-5">
-              <div className="grid gap-3 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3 text-xs sm:grid-cols-2 sm:gap-3.5 sm:p-4">
-                <div className="rounded-xl border border-[#E2E6E3] bg-white p-3 sm:p-3.5">
-                  <h3 className="mb-2 border-b border-[#E2E6E3] pb-1.5 text-[10px] font-bold uppercase tracking-wide text-[#5C6460]">Basic Info</h3>
-                  <div className="space-y-1.5 leading-snug">
+            <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:space-y-5 sm:p-5">
+              <div className="grid gap-3.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] p-3.5 text-xs sm:grid-cols-2 sm:gap-4 sm:p-4">
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Basic Info</h3>
+                  <div className="space-y-2 leading-relaxed">
                     <p><span className="font-semibold text-[#151515]">Legal Name:</span> <span className="text-[#5C6460]">{detail.company.legalName || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Display Name:</span> <span className="text-[#5C6460]">{detail.company.displayName || detail.company.name || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Industry:</span> <span className="text-[#5C6460]">{detail.company.industry || '—'}</span></p>
-                <p className="break-words"><span className="font-semibold text-[#151515]">Website:</span> <span className="text-[#5C6460]">{detail.company.website || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Profile Status:</span> <span className="capitalize font-semibold text-[#151515]">{detail.company.profileStatus || 'incomplete'}</span> <span className="text-[#5C6460]">({detail.company.profileCompletionPercent ?? 0}%)</span></p>
+                    <p><span className="font-semibold text-[#151515]">Display Name:</span> <span className="text-[#5C6460]">{detail.company.displayName || detail.company.name || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Industry:</span> <span className="text-[#5C6460]">{detail.company.industry || '—'}</span></p>
+                    <p className="break-words"><span className="font-semibold text-[#151515]">Website:</span> <span className="text-[#5C6460]">{detail.company.website || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Profile Status:</span> <span className="capitalize font-semibold text-[#151515]">{detail.company.profileStatus || 'incomplete'}</span> <span className="text-[#5C6460]">({detail.company.profileCompletionPercent ?? 0}%)</span></p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Address</h3>
+                  <div className="space-y-2 leading-relaxed">
+                    <p><span className="font-semibold text-[#151515]">Country:</span> <span className="text-[#5C6460]">{detail.company.country || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">State / District:</span> <span className="text-[#5C6460]">{[detail.company.state, detail.company.district].filter(Boolean).join(', ') || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">City / Pincode:</span> <span className="text-[#5C6460]">{[detail.company.city, detail.company.pinCode].filter(Boolean).join(' - ') || '—'}</span></p>
+                    <p className="break-words"><span className="font-semibold text-[#151515]">Area / Address:</span> <span className="text-[#5C6460]">{[detail.company.areaStreet, detail.company.address].filter(Boolean).join(', ') || '—'}</span></p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Business Info</h3>
+                  <div className="space-y-2 leading-relaxed">
+                    <p><span className="font-semibold text-[#151515]">Company Type:</span> <span className="text-[#5C6460]">{detail.company.businessType || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Established:</span> <span className="text-[#5C6460]">{detail.company.yearOfEstablishment || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Company Size:</span> <span className="text-[#5C6460]">{detail.company.size || '—'}</span></p>
+                    <p className="break-all"><span className="font-semibold text-[#151515]">LinkedIn:</span> <span className="text-[#5C6460]">{detail.company.linkedinUrl || '—'}</span></p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Legal &amp; Registration</h3>
+                  <div className="space-y-2 leading-relaxed">
+                    <p><span className="font-semibold text-[#151515]">PAN:</span> <span className="font-mono text-[#5C6460]">{detail.company.pan || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Aadhaar:</span> <span className="font-mono text-[#5C6460]">{detail.company.aadhaarNumber ? String(detail.company.aadhaarNumber).replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1-').slice(0, 14) : '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">CIN / LLPIN:</span> <span className="font-mono text-[#5C6460]">{detail.company.cinOrLlpin || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">GSTIN:</span> <span className="font-mono text-[#5C6460]">{detail.company.gstin || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">TAN:</span> <span className="font-mono text-[#5C6460]">{detail.company.tan || '—'}</span></p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4 sm:col-span-2">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Contact Person</h3>
+                  <div className="grid gap-x-6 gap-y-2 leading-relaxed sm:grid-cols-2">
+                    <p><span className="font-semibold text-[#151515]">Name:</span> <span className="text-[#5C6460]">{detail.company.contactPersonName || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Designation:</span> <span className="text-[#5C6460]">{detail.company.contactPersonDesignation || '—'}</span></p>
+                    <p className="break-words"><span className="font-semibold text-[#151515]">Email:</span> <span className="text-[#5C6460]">{detail.company.contactPersonEmail || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Phone:</span> <span className="text-[#5C6460]">{detail.company.contactPersonPhone || '—'}{detail.company.contactPersonAltPhone ? ` / ${detail.company.contactPersonAltPhone}` : ''}</span></p>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E6E3] bg-white p-4 sm:col-span-2">
+                  <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Branding</h3>
+                  <div className="space-y-2.5 leading-relaxed">
+                    <p><span className="font-semibold text-[#151515]">Workplace:</span> <span className="text-[#5C6460]">{detail.company.workplaceType || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">About:</span> <span className="text-[#5C6460]">{detail.company.aboutCompany || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Mission:</span> <span className="text-[#5C6460]">{detail.company.mission || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Vision:</span> <span className="text-[#5C6460]">{detail.company.vision || '—'}</span></p>
+                    <p><span className="font-semibold text-[#151515]">Benefits:</span> <span className="text-[#5C6460]">{detail.company.benefits || '—'}</span></p>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
-              <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Address</h3>
-              <div className="space-y-2 leading-relaxed">
-                <p><span className="font-semibold text-[#151515]">Country:</span> <span className="text-[#5C6460]">{detail.company.country || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">State / District:</span> <span className="text-[#5C6460]">{[detail.company.state, detail.company.district].filter(Boolean).join(', ') || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">City / Pincode:</span> <span className="text-[#5C6460]">{[detail.company.city, detail.company.pinCode].filter(Boolean).join(' - ') || '—'}</span></p>
-                <p className="break-words"><span className="font-semibold text-[#151515]">Area / Address:</span> <span className="text-[#5C6460]">{[detail.company.areaStreet, detail.company.address].filter(Boolean).join(', ') || '—'}</span></p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
-              <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Business Info</h3>
-              <div className="space-y-2 leading-relaxed">
-                <p><span className="font-semibold text-[#151515]">Company Type:</span> <span className="text-[#5C6460]">{detail.company.businessType || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Established:</span> <span className="text-[#5C6460]">{detail.company.yearOfEstablishment || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Company Size:</span> <span className="text-[#5C6460]">{detail.company.size || '—'}</span></p>
-                <p className="break-all"><span className="font-semibold text-[#151515]">LinkedIn:</span> <span className="text-[#5C6460]">{detail.company.linkedinUrl || '—'}</span></p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#E2E6E3] bg-white p-4">
-              <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Legal &amp; Registration</h3>
-              <div className="space-y-2 leading-relaxed">
-                <p><span className="font-semibold text-[#151515]">PAN:</span> <span className="text-[#5C6460]">{detail.company.pan || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">CIN / LLPIN:</span> <span className="text-[#5C6460]">{detail.company.cinOrLlpin || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">GSTIN:</span> <span className="text-[#5C6460]">{detail.company.gstin || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">TAN:</span> <span className="text-[#5C6460]">{detail.company.tan || '—'}</span></p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#E2E6E3] bg-white p-4 sm:col-span-2">
-              <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Contact Person</h3>
-              <div className="grid gap-x-6 gap-y-2 leading-relaxed sm:grid-cols-2">
-                <p><span className="font-semibold text-[#151515]">Name:</span> <span className="text-[#5C6460]">{detail.company.contactPersonName || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Designation:</span> <span className="text-[#5C6460]">{detail.company.contactPersonDesignation || '—'}</span></p>
-                <p className="break-words"><span className="font-semibold text-[#151515]">Email:</span> <span className="text-[#5C6460]">{detail.company.contactPersonEmail || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Phone:</span> <span className="text-[#5C6460]">{detail.company.contactPersonPhone || '—'}{detail.company.contactPersonAltPhone ? ` / ${detail.company.contactPersonAltPhone}` : ''}</span></p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#E2E6E3] bg-white p-4 sm:col-span-2">
-              <h3 className="mb-3 border-b border-[#E2E6E3] pb-2 text-[11px] font-bold uppercase tracking-wide text-[#5C6460]">Branding</h3>
-              <div className="space-y-2.5 leading-relaxed">
-                <p><span className="font-semibold text-[#151515]">Workplace:</span> <span className="text-[#5C6460]">{detail.company.workplaceType || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">About:</span> <span className="text-[#5C6460]">{detail.company.aboutCompany || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Mission:</span> <span className="text-[#5C6460]">{detail.company.mission || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Vision:</span> <span className="text-[#5C6460]">{detail.company.vision || '—'}</span></p>
-                <p><span className="font-semibold text-[#151515]">Benefits:</span> <span className="text-[#5C6460]">{detail.company.benefits || '—'}</span></p>
-              </div>
-            </div>
-          </div>
 
           <div>
             <h3 className="text-xs font-semibold uppercase text-[#5C6460]">Verification Documents</h3>
             {(() => {
+              const seenUrls = new Set<string>();
               const allDocs = [
-                ...(detail.signedDocuments ?? []).map((d: any) => ({
-                  id: d.key,
-                  label: d.fileName || d.key,
-                  url: d.url,
-                })),
                 ...(detail.company?.documents ?? [])
                   .filter((d: any) => d?.url || d?.s3Key)
                   .map((d: any, idx: number) => ({
                     id: `${d.fileName || 'doc'}-${idx}`,
                     label: `${d.docType ? String(d.docType).toUpperCase() + ': ' : ''}${d.fileName || 'Document'}`,
-                    url: d.url || d.s3Key,
+                    url: String(d.url || d.s3Key || '').trim(),
                   })),
-              ];
+                ...(detail.signedDocuments ?? []).map((d: any) => ({
+                  id: d.key,
+                  label: d.fileName || d.key,
+                  url: String(d.url || '').trim(),
+                })),
+              ].filter((d) => {
+                if (!d.url || seenUrls.has(d.url)) return false;
+                seenUrls.add(d.url);
+                return true;
+              });
               if (allDocs.length === 0) {
                 return <p className="mt-1 text-xs text-[#5C6460]">No documents uploaded.</p>;
               }
@@ -428,17 +468,33 @@ export function EmployersView() {
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[#1E354D]" />
                         <span className="truncate">{d.label}</span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const raw = String(d.url || '').trim();
-                          if (!raw) return;
-                          setPreviewDoc({ label: d.label, url: raw });
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1E354D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#152638]"
-                      >
-                        <Eye className="h-3 w-3" /> Preview
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const raw = String(d.url || '').trim();
+                            if (!raw) return;
+                            setPreviewDoc({ label: d.label, url: raw });
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1E354D] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#152638]"
+                        >
+                          <Eye className="h-3 w-3" /> Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const raw = String(d.url || '').trim();
+                            if (!raw) return;
+                            downloadDocFile(
+                              raw,
+                              d.label.replace(/^[A-Z]+:\s*/i, '').replace(/[^\w.-]+/g, '_') || 'document'
+                            );
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E354D] hover:border-[#1E354D]"
+                        >
+                          <Download className="h-3 w-3" /> Download
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -596,7 +652,15 @@ export function EmployersView() {
                 </div>
               )}
               {feedback && (
-                <div className="rounded-xl border border-[#1E354D]/30 bg-[#FFF4DC] px-3 py-2 text-xs font-medium text-[#152638]">
+                <div
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                    /reject|suspend/i.test(feedback)
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : /approved/i.test(feedback)
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
                   {feedback}
                 </div>
               )}
@@ -626,7 +690,7 @@ export function EmployersView() {
                           onClick={() => handleDecision(detail.company._id, 'approved')}
                           className="rounded-xl bg-[#1E354D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152638] disabled:opacity-50"
                         >
-                          {currentStatus === 'suspended' ? 'Reactivate / Approve' : 'Approve'}
+                          {currentStatus === 'suspended' ? 'Unblock' : 'Approve'}
                         </button>
                       )}
                       {allowed.includes('docs_requested') && (
@@ -639,7 +703,7 @@ export function EmployersView() {
                           Request More Info
                         </button>
                       )}
-                      {allowed.includes('rejected') && (
+                      {allowed.includes('rejected') && currentStatus !== 'approved' && (
                         <button
                           type="button"
                           disabled={submitting}
@@ -651,9 +715,13 @@ export function EmployersView() {
                               const { data } = await adminApi.post(`/payments/company/${detail.company._id}/refund`, {
                                 reason: reason.trim() || 'Company verification rejected by Admin',
                               });
-                              setFeedback(data?.message || 'Company rejected and refund initiated.');
+                              setFeedback(
+                                data?.message && !/approved/i.test(data.message)
+                                  ? data.message
+                                  : 'Company rejected and refund initiated.'
+                              );
                             } catch {
-                              setFeedback('Company rejected.');
+                              setFeedback('Company status updated to rejected.');
                             }
                           }}
                           className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
@@ -693,15 +761,12 @@ export function EmployersView() {
         const raw = previewDoc.url.trim();
         const isDataUrl = raw.startsWith('data:');
         const isHttpUrl = /^https?:\/\//i.test(raw) || raw.startsWith('/');
-        const isImage =
-          raw.startsWith('data:image/') ||
-          /\.(png|jpe?g|webp|gif|svg|bmp)(\?.*)?$/i.test(raw) ||
-          /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(previewDoc.label);
-        const isPdf =
-          raw.startsWith('data:application/pdf') ||
-          /\.pdf(\?.*)?$/i.test(raw) ||
-          /\.pdf$/i.test(previewDoc.label);
+        const isImage = isImageDocUrl(raw, previewDoc.label);
+        const isPdf = isPdfDocUrl(raw, previewDoc.label);
         const canRender = isDataUrl || isHttpUrl;
+        const safeName =
+          previewDoc.label.replace(/^[A-Z]+:\s*/i, '').replace(/[^\w.-]+/g, '_') || 'document';
+        const previewSrc = previewResolved?.url || '';
 
         return (
           <div
@@ -719,13 +784,13 @@ export function EmployersView() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {canRender && (
-                    <a
-                      href={raw}
-                      download={previewDoc.label.replace(/^[A-Z]+:\s*/i, '').replace(/[^\w.-]+/g, '_') || 'document'}
+                    <button
+                      type="button"
+                      onClick={() => downloadDocFile(raw, safeName)}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs font-semibold text-[#1E354D] hover:border-[#1E354D]"
                     >
                       <Download className="h-3.5 w-3.5" /> Download
-                    </a>
+                    </button>
                   )}
                   <button
                     type="button"
@@ -742,28 +807,30 @@ export function EmployersView() {
                   <div className="max-w-md rounded-xl border border-amber-200 bg-amber-50 p-4 text-center text-xs text-amber-900">
                     This document reference (<span className="font-mono break-all">{raw}</span>) is stored as a key without a direct preview URL.
                   </div>
+                ) : !previewSrc ? (
+                  <p className="text-xs text-[#5C6460]">Preparing preview...</p>
                 ) : isImage ? (
                   <img
-                    src={raw}
+                    src={previewSrc}
                     alt={previewDoc.label}
                     className="max-h-[75dvh] max-w-full rounded-lg border border-[#E2E6E3] bg-white object-contain shadow-sm"
                   />
                 ) : isPdf ? (
                   <iframe
-                    src={raw}
+                    src={previewSrc}
                     title={previewDoc.label}
                     className="h-[75dvh] w-full rounded-lg border border-[#E2E6E3] bg-white"
                   />
                 ) : (
                   <div className="max-w-md space-y-3 rounded-xl border border-[#E2E6E3] bg-white p-6 text-center text-xs text-[#5C6460]">
                     <p>Inline preview is not available for this file type. Use the Download button above to inspect the file.</p>
-                    <a
-                      href={raw}
-                      download
+                    <button
+                      type="button"
+                      onClick={() => downloadDocFile(raw, safeName)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E354D] px-4 py-2 font-semibold text-white hover:bg-[#152638]"
                     >
                       <Download className="h-3.5 w-3.5" /> Download Document
-                    </a>
+                    </button>
                   </div>
                 )}
               </div>

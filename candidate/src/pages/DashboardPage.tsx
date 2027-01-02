@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDate, formatDateTimeIST, formatINR } from '@essprout/utils';
-import { candidateApi, clearSession, getStoredUser } from '../lib/api';
+import { API_URL, candidateApi, clearSession, getStoredUser } from '../lib/api';
 import { openRazorpayCheckout } from '../lib/razorpay';
 
 function formatIndianNumberInput(raw: string): string {
@@ -485,10 +485,14 @@ export default function DashboardPage() {
         sizeBytes: file.size || 1024,
       });
       const key = data?.data?.key;
-      const uploadUrl = data?.data?.url;
-      if (!key || !uploadUrl) {
+      const rawUploadUrl = String(data?.data?.url || '');
+      if (!key || !rawUploadUrl) {
         throw new Error('Missing upload URL from server');
       }
+      const uploadUrl =
+        /^https?:\/\//i.test(rawUploadUrl)
+          ? rawUploadUrl
+          : `${API_URL}${rawUploadUrl.startsWith('/api/v1/') ? rawUploadUrl.slice('/api/v1'.length) : rawUploadUrl}`;
 
       const uploadRes = await fetch(uploadUrl, {
         method: 'PUT',
@@ -596,11 +600,14 @@ export default function DashboardPage() {
     setResumeBusy(true);
     try {
       const { data } = await candidateApi.get(`/candidates/me/resumes/${version}/download`);
-      const signedUrl = data?.data?.url;
+      const rawSignedUrl = String(data?.data?.url || '');
       const downloadName = data?.data?.fileName || fallbackFileName || `resume-v${version}.pdf`;
-      if (!signedUrl) {
+      if (!rawSignedUrl) {
         throw new Error('Could not generate resume download URL.');
       }
+      const signedUrl = /^https?:\/\//i.test(rawSignedUrl)
+        ? rawSignedUrl
+        : `${API_URL}${rawSignedUrl.startsWith('/api/v1/') ? rawSignedUrl.slice('/api/v1'.length) : rawSignedUrl}`;
 
       const fileRes = await fetch(signedUrl);
       const contentType = fileRes.headers.get('content-type') || '';
@@ -637,7 +644,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!saveMsg) return;
-    const t = setTimeout(() => setSaveMsg(null), 6000);
+    const t = setTimeout(() => setSaveMsg(null), 2500);
     return () => clearTimeout(t);
   }, [saveMsg]);
 
@@ -693,7 +700,7 @@ export default function DashboardPage() {
   }, []);
 
   async function handleUpgradePlan(plan: { _id?: string; code: string; name: string; priceMonthlyINR: number; totalPriceINR?: number; validityDays?: number }) {
-    const amount = Number(plan.totalPriceINR ?? plan.priceMonthlyINR ?? 299);
+    const amount = Number(plan.totalPriceINR ?? plan.priceMonthlyINR ?? 353);
     try {
       const { data: cfgRes } = await candidateApi.get('/payments/razorpay/config');
       const keyId = cfgRes?.data?.keyId;
@@ -708,7 +715,7 @@ export default function DashboardPage() {
         planCode: plan.code,
         planName: plan.name,
         billingCycle: 'monthly',
-        validityDays: plan.validityDays ?? 30,
+        validityDays: plan.validityDays ?? 60,
         receipt: `cand_upg_${Date.now()}`.slice(0, 40),
         notes: { planCode: plan.code, planName: plan.name },
       });
@@ -721,7 +728,7 @@ export default function DashboardPage() {
         keyId,
         orderId: rzpOrder.id,
         amountPaise: rzpOrder.amount || Math.round(amount * 100),
-        description: `${plan.name} (${plan.validityDays ?? 30} Days)`,
+        description: `${plan.name} (${plan.validityDays ?? 60} Days)`,
         prefill: { name: user?.fullName, email: user?.email },
         onSuccess: async (resp) => {
           try {
@@ -1043,9 +1050,6 @@ export default function DashboardPage() {
                         Upload a PDF or DOCX (max 5 MB) to keep your latest resume ready for applications.
                       </p>
                     </div>
-                    <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-                      {completionPct}% Complete
-                    </span>
                   </div>
                   {(profile?.resumes?.length ?? 0) === 0 ? (
                     <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#079B55]/35 bg-[#F2F9F5] px-4 py-8 text-center transition hover:border-[#079B55] sm:px-6">
@@ -1164,9 +1168,6 @@ export default function DashboardPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-serif text-xl font-bold">Profile Details</h2>
                       <div className="flex shrink-0 items-center gap-2">
-                        <span className="whitespace-nowrap rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-                          {completionPct}% Complete
-                        </span>
                         <button
                           type="button"
                           onClick={() => setIsEditingProfile(true)}
@@ -1271,9 +1272,6 @@ export default function DashboardPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="font-serif text-xl font-bold">Profile Details</h2>
-                    <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-                      {completionPct}% Complete
-                    </span>
                   </div>
                   {missingFields.length > 0 && (
                     <p className="text-xs leading-relaxed text-[#5C6460]">
@@ -1589,7 +1587,12 @@ export default function DashboardPage() {
                 ) : (
                   <div className="mt-4 space-y-2.5">
                     {recommendedJobs.map((j) => {
-                      const isThisApplied = activeJobId && String(activeJobId) === String(j._id);
+                      const isThisApplied =
+                        applications.some(
+                          (a) =>
+                            a.status !== 'withdrawn' &&
+                            String(a.jobId?._id ?? a.jobId ?? '') === String(j._id)
+                        ) || (activeJobId && String(activeJobId) === String(j._id));
                       const hasOtherActive = Boolean(activeApp) && !isThisApplied;
                       return (
                         <div
@@ -1603,9 +1606,14 @@ export default function DashboardPage() {
                             </p>
                           </div>
                           {isThisApplied ? (
-                            <span className="inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#E6F5ED] px-3 py-2 text-xs font-semibold text-[#056B3C] sm:w-auto">
-                              Already Applied
-                            </span>
+                            <button
+                              type="button"
+                              disabled
+                              aria-disabled="true"
+                              className="inline-flex w-full shrink-0 cursor-not-allowed items-center justify-center whitespace-nowrap rounded-lg border border-[#079B55]/25 bg-[#E6F5ED] px-4 py-2 text-xs font-semibold text-[#056B3C]/80 opacity-80 sm:w-auto"
+                            >
+                              Applied
+                            </button>
                           ) : hasOtherActive ? (
                             <button
                               type="button"
@@ -1616,7 +1624,7 @@ export default function DashboardPage() {
                             </button>
                           ) : (
                             <Link
-                              to={`/jobs?q=${encodeURIComponent(j.title)}`}
+                              to={`/jobs?jobId=${encodeURIComponent(j._id)}&apply=${encodeURIComponent(j._id)}`}
                               className="inline-flex w-full shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-[#079B55] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#056B3C] sm:w-auto"
                             >
                               Apply Free
@@ -1863,12 +1871,12 @@ export default function DashboardPage() {
                         {isPrem ? 'Current Plan Active' : 'Free Plan Active'}
                       </span>
                       <h2 className="mt-2 font-serif text-xl font-bold text-[#151515] sm:text-2xl">
-                        {isPrem ? sub?.planName || 'Candidate Premium' : 'Free Candidate Plan'}
+                        {isPrem ? sub?.planName || 'Premium Registration' : 'Free Registration'}
                       </h2>
                       <p className="mt-0.5 text-xs text-[#5C6460]">
                         {isPrem
-                          ? 'Your optional Premium benefits are active across your candidate account.'
-                          : 'Job registration, search, and applications on Essprout are always 100% free.'}
+                          ? 'Your Premium Registration benefits are active across your candidate account.'
+                          : 'Free account registration — search, browse, apply, and coordinate interviews.'}
                       </p>
                     </div>
                     <Link
@@ -1883,8 +1891,8 @@ export default function DashboardPage() {
                       <div>
                         <p className="text-[#5C6460]">Amount Paid</p>
                         <p className="mt-0.5 font-semibold text-[#151515]">
-                          {formatINR(sub?.amountINR ?? 299)}
-                          <span className="font-normal text-[#5C6460]"> / {sub?.billingCycle || 'month'}</span>
+                          {formatINR(sub?.amountINR ?? 353)}
+                          <span className="font-normal text-[#5C6460]"> / {sub?.billingCycle || '60 days'}</span>
                         </p>
                       </div>
                       <div>
@@ -1896,7 +1904,7 @@ export default function DashboardPage() {
                       <div>
                         <p className="text-[#5C6460]">Valid Until</p>
                         <p className="mt-0.5 font-semibold text-[#151515]">
-                          {sub?.endsAt ? formatDate(sub.endsAt) : '30 days from purchase'}
+                          {sub?.endsAt ? formatDate(sub.endsAt) : '60 days from purchase'}
                           {remainingDays !== null ? (
                             <span className="ml-1 font-normal text-[#056B3C]">({remainingDays}d left)</span>
                           ) : null}
@@ -1934,10 +1942,10 @@ export default function DashboardPage() {
                               </span>
                             )}
                           </div>
-                          <p className="mt-3 text-3xl font-bold">{formatINR(price)}</p>
+                          <p className="mt-3 text-3xl font-bold">{price === 0 ? 'Free' : formatINR(price)}</p>
                           {!isFree && (
                             <p className="mt-0.5 text-xs text-[#056B3C]">
-                              Validity: {plan.validityDays ?? 30} Days
+                              Validity: {plan.validityDays ?? 60} Days
                             </p>
                           )}
                           {Array.isArray(plan.features) && plan.features.length > 0 && (

@@ -88,6 +88,7 @@ export interface IFileMetadata extends Document {
   mimeType: string;
   sizeBytes: number;
   status: 'pending_upload' | 'uploaded' | 'deleted';
+  contentBase64?: string;
 }
 
 const FileMetadataSchema = new Schema<IFileMetadata>(
@@ -108,6 +109,7 @@ const FileMetadataSchema = new Schema<IFileMetadata>(
       default: 'pending_upload',
       index: true,
     },
+    contentBase64: { type: String, select: false },
   },
   { timestamps: true }
 );

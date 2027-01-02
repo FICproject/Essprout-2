@@ -8,6 +8,7 @@ export interface ICompany extends Document {
   businessType?: string;
   yearOfEstablishment?: number;
   pan?: string;
+  aadhaarNumber?: string;
   gstin?: string;
   cinOrLlpin?: string;
   tan?: string;
@@ -77,6 +78,7 @@ const CompanySchema = new Schema<ICompany>(
     businessType: { type: String, trim: true },
     yearOfEstablishment: { type: Number },
     pan: { type: String, uppercase: true, trim: true },
+    aadhaarNumber: { type: String, trim: true },
     gstin: { type: String, uppercase: true, trim: true },
     cinOrLlpin: { type: String, uppercase: true, trim: true },
     tan: { type: String, uppercase: true, trim: true },

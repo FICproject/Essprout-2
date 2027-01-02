@@ -23,9 +23,12 @@ import {
 } from '../../database/models/ManagedRecruitment.js';
 import { RecruitmentRequestModel } from '../../database/models/RecruitmentRequest.js';
 import { DuplicateFlagModel } from '../../database/models/DuplicateFlag.js';
-import { Employee, HrmsTask, TargetModel } from '../../database/models/Hrms.js';
+import { Employee, HrmsTask, TargetModel, TeamModel } from '../../database/models/Hrms.js';
 import { Interview } from '../../database/models/Interview.js';
 import { PlacementModel } from '../../database/models/OfferPlacement.js';
+import { JobModel } from '../../database/models/Job.js';
+import { ApplicationModel } from '../../database/models/Application.js';
+import { CompanyBranchModel } from '../../database/models/CompanyBranch.js';
 import { UserModel } from '../../database/models/User.js';
 import {
   authenticate,
@@ -35,7 +38,7 @@ import {
 import type { RequestWithId } from '../../middleware/requestId.middleware.js';
 import { assertValidTransition } from '../../services/transition.service.js';
 import { recordAuditLog } from '../../services/audit.service.js';
-import { getScopedInternalUserIds } from '../../services/rbac.service.js';
+import { getAuthorizedCompanyBranchIds, getScopedInternalUserIds } from '../../services/rbac.service.js';
 
 export const recruitmentRouter = Router();
 
@@ -896,52 +899,514 @@ recruitmentRouter.get('/management/overview', async (req: AuthenticatedRequest, 
 
 recruitmentRouter.get('/management/team-report', async (req: AuthenticatedRequest, res, next) => {
   try {
+    const startDateRaw = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : '';
+    const endDateRaw = typeof req.query.endDate === 'string' ? req.query.endDate.trim() : '';
+    const createdAtFilter: Record<string, Date> = {};
+    if (startDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw)) {
+      createdAtFilter.$gte = new Date(`${startDateRaw}T00:00:00.000Z`);
+    }
+    if (endDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw)) {
+      createdAtFilter.$lte = new Date(`${endDateRaw}T23:59:59.999Z`);
+    }
+    const hasDateFilter = Object.keys(createdAtFilter).length > 0;
+    const dateClause = hasDateFilter ? { createdAt: createdAtFilter } : {};
+
     const scopedIds =
       req.user!.role === 'hr_head' || req.user!.role === 'super_admin' || req.user!.role === 'admin'
         ? null
         : await getScopedInternalUserIds(req.user!);
 
-    const vacancyFilter: Record<string, unknown> = {};
-    const taskFilter: Record<string, unknown> = {};
+    const vacancyFilter: Record<string, unknown> = { ...dateClause };
+    const taskFilter: Record<string, unknown> = { ...dateClause };
     if (scopedIds) {
       vacancyFilter.assignedRecruiterId = { $in: scopedIds };
-      taskFilter.assignedTo = { $in: scopedIds };
+      taskFilter.$or = [{ assignedTo: { $in: scopedIds } }, { assignedBy: req.user!.id }];
     }
 
     const [
-      openVacancies,
-      filledVacancies,
-      totalTasks,
-      completedTasks,
+      managedOpenVacancies,
+      managedFilledVacancies,
       totalSubmissions,
       submittedToEmployer,
-      interviewsScheduled,
-      placementsClosed,
+      managedInterviews,
+      managedPlacementsClosed,
+      rawTeams,
+      rawEmployees,
     ] = await Promise.all([
       ManagedRequirement.countDocuments({ ...vacancyFilter, status: 'open' }),
       ManagedRequirement.countDocuments({ ...vacancyFilter, status: 'filled' }),
-      HrmsTask.countDocuments(taskFilter),
-      HrmsTask.countDocuments({ ...taskFilter, status: 'completed' }),
-      CandidateSubmission.countDocuments(),
-      CandidateSubmission.countDocuments({ stage: { $in: ['submitted', 'interview', 'selected', 'offer', 'joined'] } }),
-      CandidateSubmission.countDocuments({ stage: { $in: ['interview', 'selected', 'offer', 'joined'] } }),
-      PlacementModel.countDocuments({ hiringChannel: 'managed', status: 'closed' }),
+      CandidateSubmission.countDocuments(dateClause),
+      CandidateSubmission.countDocuments({
+        ...dateClause,
+        stage: { $in: ['submitted', 'interview', 'selected', 'offer', 'joined'] },
+      }),
+      CandidateSubmission.countDocuments({
+        ...dateClause,
+        stage: { $in: ['interview', 'selected', 'offer', 'joined'] },
+      }),
+      PlacementModel.countDocuments({ ...dateClause, hiringChannel: 'managed', status: 'closed' }),
+      TeamModel.find({ isActive: true })
+        .populate('leaderUserId', 'fullName email role')
+        .populate('branchId', 'name code')
+        .populate('departmentId', 'name code')
+        .sort({ name: 1 })
+        .lean(),
+      Employee.find({ status: { $ne: 'exited' } })
+        .populate('userId', 'fullName email role')
+        .populate('teamId', 'name')
+        .lean(),
     ]);
+
+    // Also include direct company/branch hiring progress & branch teams when user is assigned to a company
+    let branchOpen = 0;
+    let branchFilled = 0;
+    let branchTotalJobs = 0;
+    let branchPendingApproval = 0;
+    let branchApplications = 0;
+    let branchShortlisted = 0;
+    let branchSelected = 0;
+    let branchRejected = 0;
+    let branchInterviewsTotal = 0;
+    let branchInterviewsCompleted = 0;
+    let branchPlacementsClosed = 0;
+
+    type MemberEntry = {
+      userId: string;
+      fullName: string;
+      email: string;
+      role: string;
+      designation: string;
+      tasksTotal: number;
+      tasksCompleted: number;
+      tasksPending: number;
+      submissionsCount: number;
+    };
+    type TeamEntry = {
+      id: string;
+      name: string;
+      type: 'branch' | 'internal';
+      code?: string;
+      department?: string;
+      leaderName?: string;
+      leaderEmail?: string;
+      members: MemberEntry[];
+      tasksTotal: number;
+      tasksCompleted: number;
+      submissionsTotal: number;
+    };
+
+    const companyMemberIds = new Set<string>();
+    const branchTeamEntries: TeamEntry[] = [];
+
+    if (req.user?.companyId) {
+      const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user);
+      const branchFilter: Record<string, unknown> = {
+        companyId: req.user.companyId,
+        isActive: true,
+      };
+      const jobScope: Record<string, unknown> = {
+        companyId: req.user.companyId,
+        isDeleted: false,
+        ...dateClause,
+      };
+      const appScope: Record<string, unknown> = {
+        companyId: req.user.companyId,
+        ...dateClause,
+      };
+      if (authorizedBranches !== null) {
+        branchFilter._id = { $in: authorizedBranches };
+        jobScope.branchId = { $in: authorizedBranches };
+        appScope.branchId = { $in: authorizedBranches };
+      }
+
+      const [scopedJobIds, branches, companyUsers] = await Promise.all([
+        JobModel.find({
+          companyId: req.user.companyId,
+          isDeleted: false,
+          ...(authorizedBranches !== null ? { branchId: { $in: authorizedBranches } } : {}),
+        }).distinct('_id'),
+        CompanyBranchModel.find(branchFilter)
+          .populate('hrManagerId', 'fullName email role')
+          .sort({ name: 1 })
+          .lean(),
+        UserModel.find({
+          companyId: req.user.companyId,
+          isDeleted: false,
+          isActive: true,
+          ...(authorizedBranches !== null
+            ? {
+                $or: [
+                  { branchId: { $in: authorizedBranches } },
+                  { assignedBranchIds: { $in: authorizedBranches } },
+                ],
+              }
+            : {}),
+        })
+          .select('fullName email role designation branchId assignedBranchIds')
+          .lean(),
+      ]);
+
+      const interviewScope: Record<string, unknown> = {
+        companyId: req.user.companyId,
+        ...dateClause,
+        ...(authorizedBranches !== null ? { jobId: { $in: scopedJobIds } } : {}),
+      };
+
+      [
+        branchTotalJobs,
+        branchOpen,
+        branchPendingApproval,
+        branchFilled,
+        branchApplications,
+        branchShortlisted,
+        branchSelected,
+        branchRejected,
+        branchInterviewsTotal,
+        branchInterviewsCompleted,
+        branchPlacementsClosed,
+      ] = await Promise.all([
+        JobModel.countDocuments(jobScope),
+        JobModel.countDocuments({ ...jobScope, status: { $in: ['published', 'approved'] } }),
+        JobModel.countDocuments({ ...jobScope, status: 'pending_approval' }),
+        JobModel.countDocuments({ ...jobScope, status: 'closed' }),
+        ApplicationModel.countDocuments(appScope),
+        ApplicationModel.countDocuments({ ...appScope, status: 'shortlisted' }),
+        ApplicationModel.countDocuments({
+          ...appScope,
+          status: { $in: ['selected', 'offer_released', 'offer_accepted', 'joined'] },
+        }),
+        ApplicationModel.countDocuments({ ...appScope, status: 'rejected' }),
+        Interview.countDocuments(interviewScope),
+        Interview.countDocuments({ ...interviewScope, status: 'completed' }),
+        PlacementModel.countDocuments({
+          ...dateClause,
+          companyId: req.user.companyId,
+          status: 'closed',
+        }),
+      ]);
+
+      for (const br of branches) {
+        const brId = br._id.toString();
+        const leader = br.hrManagerId as unknown as {
+          _id?: { toString(): string };
+          fullName?: string;
+          email?: string;
+          role?: string;
+        } | null;
+        const memberMap = new Map<string, MemberEntry>();
+        if (leader?._id) {
+          const uid = leader._id.toString();
+          companyMemberIds.add(uid);
+          memberMap.set(uid, {
+            userId: uid,
+            fullName: leader.fullName || 'Branch Manager',
+            email: leader.email || '',
+            role: leader.role || 'recruitment_manager',
+            designation: 'Branch HR Manager',
+            tasksTotal: 0,
+            tasksCompleted: 0,
+            tasksPending: 0,
+            submissionsCount: 0,
+          });
+        }
+        for (const u of companyUsers) {
+          const empBranchId = u.branchId?.toString();
+          const empAssigned = (u.assignedBranchIds ?? []).map((x) => x.toString());
+          if (empBranchId !== brId && !empAssigned.includes(brId)) continue;
+          const uid = u._id.toString();
+          companyMemberIds.add(uid);
+          if (!memberMap.has(uid)) {
+            memberMap.set(uid, {
+              userId: uid,
+              fullName: u.fullName || 'Team Member',
+              email: u.email || '',
+              role: u.role || 'employer_hr',
+              designation:
+                u.designation ||
+                (u.role === 'recruitment_manager'
+                  ? 'HR Manager'
+                  : u.role === 'company_owner'
+                    ? 'Company Owner'
+                    : 'HR Executive'),
+              tasksTotal: 0,
+              tasksCompleted: 0,
+              tasksPending: 0,
+              submissionsCount: 0,
+            });
+          }
+        }
+        branchTeamEntries.push({
+          id: `branch:${brId}`,
+          name: br.name,
+          type: 'branch',
+          code: br.code,
+          department: br.location || undefined,
+          leaderName: leader?.fullName,
+          leaderEmail: leader?.email,
+          members: Array.from(memberMap.values()),
+          tasksTotal: 0,
+          tasksCompleted: 0,
+          submissionsTotal: 0,
+        });
+      }
+    }
+
+    // Build task filter covering both internal scoped IDs and company branch team members
+    const combinedUserIds = new Set<string>(scopedIds ?? []);
+    for (const cid of companyMemberIds) combinedUserIds.add(cid);
+    const finalTaskFilter: Record<string, unknown> = { ...dateClause };
+    if (scopedIds !== null) {
+      finalTaskFilter.$or = [
+        { assignedTo: { $in: Array.from(combinedUserIds) } },
+        { assignedBy: req.user!.id },
+      ];
+    }
+
+    const [tasks, submissionAgg] = await Promise.all([
+      HrmsTask.find(finalTaskFilter)
+        .populate('assignedTo', 'fullName email role')
+        .populate('assignedBy', 'fullName email')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      CandidateSubmission.aggregate([
+        ...(hasDateFilter ? [{ $match: dateClause }] : []),
+        { $group: { _id: '$submittedBy', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const totalTasks = tasks.length;
+    const completedTasks = tasks.filter((t) => t.status === 'completed').length;
+
+    const taskStatsByUser = new Map<string, { total: number; completed: number; pending: number }>();
+    for (const t of tasks) {
+      const assigned = t.assignedTo as unknown as { _id?: { toString(): string } } | string | null;
+      const uid =
+        assigned && typeof assigned === 'object' && assigned._id
+          ? assigned._id.toString()
+          : typeof assigned === 'string'
+            ? assigned
+            : '';
+      if (!uid) continue;
+      const curr = taskStatsByUser.get(uid) ?? { total: 0, completed: 0, pending: 0 };
+      curr.total += 1;
+      if (t.status === 'completed') curr.completed += 1;
+      else curr.pending += 1;
+      taskStatsByUser.set(uid, curr);
+    }
+
+    const subCountByUser = new Map<string, number>();
+    for (const row of submissionAgg) {
+      if (row?._id) subCountByUser.set(row._id.toString(), Number(row.count) || 0);
+    }
+
+    // Internal TeamModel teams
+    const internalTeams: TeamEntry[] = [];
+    const seenInternalTeamNames = new Set<string>();
+
+    for (const team of rawTeams) {
+      const tid = team._id.toString();
+      seenInternalTeamNames.add(team.name.toLowerCase());
+      const leader = team.leaderUserId as unknown as {
+        _id?: { toString(): string };
+        fullName?: string;
+        email?: string;
+        role?: string;
+      } | null;
+      const dept = team.departmentId as unknown as { name?: string } | null;
+      const br = team.branchId as unknown as { name?: string; code?: string } | null;
+
+      const memberMap = new Map<string, MemberEntry>();
+      if (leader?._id) {
+        const uid = leader._id.toString();
+        if (!scopedIds || scopedIds.includes(uid)) {
+          memberMap.set(uid, {
+            userId: uid,
+            fullName: leader.fullName || 'Team Leader',
+            email: leader.email || '',
+            role: leader.role || 'team_leader',
+            designation: 'Team Leader',
+            tasksTotal: 0,
+            tasksCompleted: 0,
+            tasksPending: 0,
+            submissionsCount: 0,
+          });
+        }
+      }
+
+      for (const emp of rawEmployees) {
+        const rawTeamRef = emp.teamId as unknown;
+        const empTeamId =
+          rawTeamRef && typeof rawTeamRef === 'object' && '_id' in rawTeamRef
+            ? String((rawTeamRef as { _id: unknown })._id)
+            : rawTeamRef
+              ? String(rawTeamRef)
+              : '';
+        const matchesTeam =
+          empTeamId === tid || (emp.team && emp.team.trim().toLowerCase() === team.name.trim().toLowerCase());
+        if (!matchesTeam) continue;
+        const u = emp.userId as unknown as {
+          _id?: { toString(): string };
+          fullName?: string;
+          email?: string;
+          role?: string;
+        } | null;
+        if (!u?._id) continue;
+        const uid = u._id.toString();
+        if (scopedIds && !scopedIds.includes(uid)) continue;
+        if (!memberMap.has(uid)) {
+          memberMap.set(uid, {
+            userId: uid,
+            fullName: u.fullName || 'Employee',
+            email: u.email || '',
+            role: u.role || 'hr_employee',
+            designation: emp.designation || 'Member',
+            tasksTotal: 0,
+            tasksCompleted: 0,
+            tasksPending: 0,
+            submissionsCount: 0,
+          });
+        }
+      }
+
+      if (memberMap.size > 0 || scopedIds === null) {
+        internalTeams.push({
+          id: `team:${tid}`,
+          name: team.name,
+          type: 'internal',
+          code: br?.code,
+          department: dept?.name || br?.name,
+          leaderName: leader?.fullName,
+          leaderEmail: leader?.email,
+          members: Array.from(memberMap.values()),
+          tasksTotal: 0,
+          tasksCompleted: 0,
+          submissionsTotal: 0,
+        });
+      }
+    }
+
+    // Any Employee.team string groups not covered by TeamModel
+    const adHocMap = new Map<string, Map<string, MemberEntry>>();
+    for (const emp of rawEmployees) {
+      const teamName = (emp.team || '').trim();
+      if (!teamName || seenInternalTeamNames.has(teamName.toLowerCase())) continue;
+      const u = emp.userId as unknown as {
+        _id?: { toString(): string };
+        fullName?: string;
+        email?: string;
+        role?: string;
+      } | null;
+      if (!u?._id) continue;
+      const uid = u._id.toString();
+      if (scopedIds && !scopedIds.includes(uid)) continue;
+      if (!adHocMap.has(teamName)) adHocMap.set(teamName, new Map());
+      adHocMap.get(teamName)!.set(uid, {
+        userId: uid,
+        fullName: u.fullName || 'Employee',
+        email: u.email || '',
+        role: u.role || 'hr_employee',
+        designation: emp.designation || emp.department || 'Member',
+        tasksTotal: 0,
+        tasksCompleted: 0,
+        tasksPending: 0,
+        submissionsCount: 0,
+      });
+    }
+    for (const [name, memberMap] of adHocMap.entries()) {
+      internalTeams.push({
+        id: `adhoc:${name}`,
+        name,
+        type: 'internal',
+        members: Array.from(memberMap.values()),
+        tasksTotal: 0,
+        tasksCompleted: 0,
+        submissionsTotal: 0,
+      });
+    }
+
+    const teams: TeamEntry[] = [...branchTeamEntries, ...internalTeams].map((team) => {
+      let teamTasksTotal = 0;
+      let teamTasksCompleted = 0;
+      let teamSubsTotal = 0;
+      const enrichedMembers = team.members.map((m) => {
+        const ts = taskStatsByUser.get(m.userId) ?? { total: 0, completed: 0, pending: 0 };
+        const subs = subCountByUser.get(m.userId) ?? 0;
+        teamTasksTotal += ts.total;
+        teamTasksCompleted += ts.completed;
+        teamSubsTotal += subs;
+        return {
+          ...m,
+          tasksTotal: ts.total,
+          tasksCompleted: ts.completed,
+          tasksPending: ts.pending,
+          submissionsCount: subs,
+        };
+      });
+      return {
+        ...team,
+        members: enrichedMembers,
+        tasksTotal: teamTasksTotal,
+        tasksCompleted: teamTasksCompleted,
+        submissionsTotal: teamSubsTotal,
+      };
+    });
+
+    const openVacancies = managedOpenVacancies + branchOpen;
+    const filledVacancies = managedFilledVacancies + branchFilled;
+    const totalAppsOrSubs = totalSubmissions + branchApplications;
+    const progressedCount = submittedToEmployer + branchShortlisted + branchInterviewsTotal + branchSelected;
+    const totalInterviewsCount = managedInterviews + branchInterviewsTotal;
+    const totalPlacementsClosed = managedPlacementsClosed + branchPlacementsClosed;
+
+    const submissionRatePercent = totalAppsOrSubs
+      ? Math.min(100, Math.round((progressedCount / totalAppsOrSubs) * 100))
+      : 0;
+    const interviewConversionPercent = totalAppsOrSubs
+      ? Math.min(100, Math.round((totalInterviewsCount / totalAppsOrSubs) * 100))
+      : 0;
 
     res.json({
       success: true,
       message: 'Team report fetched',
       data: {
-        vacancyProgress: { openVacancies, filledVacancies },
-        followUpCompletion: { totalTasks, completedTasks },
-        sourcingAndConversion: {
-          totalSubmissions,
-          submittedToEmployer,
-          submissionRatePercent: totalSubmissions ? Math.round((submittedToEmployer / totalSubmissions) * 100) : 0,
-          interviewsScheduled,
-          interviewConversionPercent: submittedToEmployer ? Math.round((interviewsScheduled / submittedToEmployer) * 100) : 0,
-          placementsClosed,
+        dateRange: {
+          startDate: startDateRaw || null,
+          endDate: endDateRaw || null,
         },
+        vacancyProgress: {
+          openVacancies,
+          filledVacancies,
+          pendingApproval: branchPendingApproval,
+          totalVacancies: managedOpenVacancies + managedFilledVacancies + branchTotalJobs,
+        },
+        followUpCompletion: {
+          totalTasks: totalTasks + branchInterviewsTotal,
+          completedTasks: completedTasks + branchInterviewsCompleted,
+        },
+        sourcingAndConversion: {
+          totalSubmissions: totalAppsOrSubs,
+          submittedToEmployer: progressedCount,
+          submissionRatePercent,
+          interviewsScheduled: totalInterviewsCount,
+          interviewConversionPercent,
+          placementsClosed: totalPlacementsClosed,
+        },
+        branchSummary: {
+          totalVacancies: branchTotalJobs,
+          openVacancies: branchOpen,
+          pendingApproval: branchPendingApproval,
+          closedVacancies: branchFilled,
+          totalApplications: branchApplications,
+          shortlisted: branchShortlisted,
+          selected: branchSelected,
+          rejected: branchRejected,
+          interviewsTotal: branchInterviewsTotal,
+          interviewsCompleted: branchInterviewsCompleted,
+          placementsClosed: branchPlacementsClosed,
+        },
+        teams,
+        tasks,
       },
     });
   } catch (err) {

@@ -139,6 +139,7 @@ storageRouter.put(
         {
           status: 'uploaded',
           sizeBytes: bodyBuffer.length,
+          contentBase64: bodyBuffer.toString('base64'),
         }
       );
 
@@ -171,8 +172,14 @@ storageRouter.get('/local-object', async (req, res, next) => {
       return;
     }
 
-    const buffer = await readLocalStoredObject(key);
-    if (!buffer) {
+    const meta = await FileMetadataModel.findOne({ s3Key: key }).select('+contentBase64').lean();
+    let buffer = await readLocalStoredObject(key);
+    if (!buffer && meta?.contentBase64) {
+      buffer = Buffer.from(meta.contentBase64, 'base64');
+      // Best-effort restore to local disk cache
+      writeLocalStoredObject(key, buffer).catch(() => {});
+    }
+    if (!buffer || buffer.length === 0) {
       res.status(404).json({
         success: false,
         message: 'File bytes not found in storage. Please re-upload your resume.',
@@ -180,19 +187,28 @@ storageRouter.get('/local-object', async (req, res, next) => {
       return;
     }
 
-    const meta = await FileMetadataModel.findOne({ s3Key: key }).lean();
-    const contentType = meta?.mimeType || 'application/octet-stream';
     const fileName = sanitizeDownloadFileName(
       meta?.originalName || key.split('/').pop() || 'download'
     );
+    const inferredMime = (() => {
+      if (meta?.mimeType && meta.mimeType !== 'application/octet-stream') return meta.mimeType;
+      const lower = fileName.toLowerCase();
+      if (lower.endsWith('.pdf')) return 'application/pdf';
+      if (lower.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      if (lower.endsWith('.doc')) return 'application/msword';
+      if (lower.endsWith('.png')) return 'image/png';
+      if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+      return 'application/octet-stream';
+    })();
 
     const wantsInline = String(req.query.inline) === '1';
     const isSafeInlineType =
-      contentType === 'application/pdf' || contentType.startsWith('image/');
+      inferredMime === 'application/pdf' || inferredMime.startsWith('image/');
     const disposition = wantsInline && isSafeInlineType ? 'inline' : 'attachment';
 
-    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Type', inferredMime);
     res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(
       'Content-Disposition',

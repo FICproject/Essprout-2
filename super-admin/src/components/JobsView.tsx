@@ -238,10 +238,11 @@ export function JobsView({ hotOnly = false }: { hotOnly?: boolean }) {
       }
       items.push({ key: 'close', label: 'Close', action: 'close', tone: 'danger' });
     } else if (j.status === 'closed' || j.status === 'expired') {
-      if (!isHot) {
-        items.push({ key: 'reopen', label: 'Reopen', action: 'publish', labelOverride: 'reopened', tone: 'primary' });
-      }
+      items.push({ key: 'reopen', label: 'Reopen', action: 'publish', labelOverride: 'reopened', tone: 'primary' });
+      items.push({ key: 'pause', label: 'Pause', action: 'pause', tone: 'amber' });
+      items.push({ key: 'reject', label: 'Reject', action: 'reject', tone: 'danger' });
     } else if (j.status === 'rejected') {
+      items.push({ key: 'reopen', label: 'Reopen', action: 'publish', labelOverride: 'reopened', tone: 'primary' });
       items.push({ key: 'close', label: 'Close', action: 'close', tone: 'neutral' });
     }
 
@@ -367,13 +368,14 @@ export function JobsView({ hotOnly = false }: { hotOnly?: boolean }) {
             <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
               <div><span className="text-[#5C6460]">Status:</span> <span className="font-semibold capitalize">{job.status}</span></div>
               <div><span className="text-[#5C6460]">Type:</span> <span className="font-semibold">{job.classification === 'hot' ? 'Hot Job' : 'Normal Job'}</span></div>
+              <div><span className="text-[#5C6460]">Job Location:</span> <span className="font-semibold">{job.location || '—'}</span></div>
               <div>
                 <span className="text-[#5C6460]">Salary:</span>{' '}
                 <span className="font-semibold">
                   {job.salaryMin || job.salaryMax ? `₹${job.salaryMin ?? 0} – ₹${job.salaryMax ?? 0}` : 'Not disclosed'}
                 </span>
               </div>
-              <div>
+              <div className="col-span-2">
                 <span className="text-[#5C6460]">Posted:</span>{' '}
                 <span className="font-semibold">{job.createdAt ? new Date(job.createdAt).toLocaleDateString() : '—'}</span>
               </div>
@@ -386,7 +388,7 @@ export function JobsView({ hotOnly = false }: { hotOnly?: boolean }) {
               <p><span className="text-[#5C6460]">Company:</span> <span className="font-semibold">{company.name || '—'}</span></p>
               <p><span className="text-[#5C6460]">Email:</span> <span className="font-semibold">{company.email || '—'}</span></p>
               <p><span className="text-[#5C6460]">Phone:</span> <span className="font-semibold">{company.phone || '—'}</span></p>
-              <p><span className="text-[#5C6460]">Location:</span> <span className="font-semibold">{company.location || '—'}</span></p>
+              <p><span className="text-[#5C6460]">Company HQ:</span> <span className="font-semibold">{company.location || '—'}</span></p>
               <p><span className="text-[#5C6460]">Owner:</span> <span className="font-semibold">{company.ownerId?.fullName || '—'}</span></p>
               <p><span className="text-[#5C6460]">Posted By:</span> <span className="font-semibold">{job.createdBy?.fullName || '—'} ({job.createdBy?.role || '—'})</span></p>
             </div>
@@ -464,34 +466,65 @@ export function JobsView({ hotOnly = false }: { hotOnly?: boolean }) {
           {filteredApps.length === 0 ? (
             <p className="mt-2 text-xs text-[#5C6460]">No matching applications found.</p>
           ) : (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead className="border-b border-[#E2E6E3] text-[#5C6460]">
-                  <tr>
-                    <th className="py-2 pr-3">Candidate</th>
-                    <th className="py-2 pr-3">Email</th>
-                    <th className="py-2 pr-3">Phone</th>
-                    <th className="py-2 pr-3">Exp</th>
-                    <th className="py-2 pr-3">Skills</th>
-                    <th className="py-2 pr-3">Applied</th>
-                    <th className="py-2">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredApps.map((a) => (
-                    <tr key={a._id} className="border-b border-[#E2E6E3]/70">
-                      <td className="py-2.5 pr-3 font-semibold">{a.candidateId?.fullName || '—'}</td>
-                      <td className="py-2.5 pr-3">{a.candidateId?.email || '—'}</td>
-                      <td className="py-2.5 pr-3">{a.candidateId?.phone || '—'}</td>
-                      <td className="py-2.5 pr-3">{a.profile?.experienceYears ?? 0} yrs</td>
-                      <td className="py-2.5 pr-3">{(a.profile?.skills ?? []).join(', ') || '—'}</td>
-                      <td className="py-2.5 pr-3">{a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
-                      <td className="py-2.5 capitalize">{a.status}</td>
+            <>
+              <div className="mt-3 space-y-2.5 md:hidden">
+                {filteredApps.map((a) => (
+                  <div
+                    key={a._id}
+                    className="space-y-1.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-[#151515]">{a.candidateId?.fullName || '—'}</p>
+                        <p className="break-all text-[11px] text-[#5C6460]">{a.candidateId?.email || '—'}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-[#E2E6E3] bg-white px-2 py-0.5 text-[10px] font-semibold capitalize">
+                        {String(a.status || '').replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#5C6460]">
+                      <span>{a.candidateId?.phone || '—'}</span>
+                      <span>{a.profile?.experienceYears ?? 0} yrs</span>
+                      <span>{a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</span>
+                    </div>
+                    {(a.profile?.skills ?? []).length > 0 && (
+                      <p className="text-[11px] text-[#151515]">
+                        <span className="text-[#5C6460]">Skills: </span>
+                        {(a.profile?.skills ?? []).join(', ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[720px] text-left text-xs">
+                  <thead className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-[#5C6460]">
+                    <tr>
+                      <th className="px-2 py-2.5 pr-3">Candidate</th>
+                      <th className="py-2.5 pr-3">Email</th>
+                      <th className="py-2.5 pr-3">Phone</th>
+                      <th className="py-2.5 pr-3">Exp</th>
+                      <th className="py-2.5 pr-3">Skills</th>
+                      <th className="py-2.5 pr-3">Applied</th>
+                      <th className="px-2 py-2.5">Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {filteredApps.map((a) => (
+                      <tr key={a._id} className="border-b border-[#E2E6E3]/70">
+                        <td className="px-2 py-2.5 pr-3 font-semibold">{a.candidateId?.fullName || '—'}</td>
+                        <td className="py-2.5 pr-3">{a.candidateId?.email || '—'}</td>
+                        <td className="py-2.5 pr-3">{a.candidateId?.phone || '—'}</td>
+                        <td className="py-2.5 pr-3">{a.profile?.experienceYears ?? 0} yrs</td>
+                        <td className="py-2.5 pr-3">{(a.profile?.skills ?? []).join(', ') || '—'}</td>
+                        <td className="py-2.5 pr-3">{a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}</td>
+                        <td className="px-2 py-2.5 capitalize">{String(a.status || '').replace(/_/g, ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -600,10 +633,67 @@ export function JobsView({ hotOnly = false }: { hotOnly?: boolean }) {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        {/* Mobile cards */}
+        <div className="mt-4 space-y-3 md:hidden">
+          {loading ? (
+            <p className="py-6 text-center text-xs text-[#5C6460]">Loading jobs...</p>
+          ) : jobs.length === 0 ? (
+            <p className="py-6 text-center text-xs text-[#5C6460]">No jobs found.</p>
+          ) : (
+            jobs.map((j) => (
+              <div
+                key={j._id}
+                className="space-y-2.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/60 p-3.5 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[#151515]">
+                      {j.title}{' '}
+                      {j.classification === 'hot' && (
+                        <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          HOT
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-[#5C6460]">
+                      {j.companyId?.name || '—'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#5C6460]">
+                      {j.category} • {j.location}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-semibold capitalize ${getStatusBadgeClass(j.status)}`}
+                  >
+                    {j.status.replace('_', ' ')}
+                  </span>
+                </div>
+                <div
+                  className="flex items-center justify-end gap-2 border-t border-[#E2E6E3] pt-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openJobDetail(j._id);
+                    }}
+                    className="flex-1 rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E354D] hover:border-[#1E354D]"
+                  >
+                    Details
+                  </button>
+                  {renderJobActions(j, false)}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop table */}
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[700px] text-left text-sm">
             <thead>
-              <tr className="border-b border-[#E2E6E3] text-xs font-semibold uppercase text-[#5C6460]">
+              <tr className="border-b border-[#E2E6E3] bg-[#F7F8F6] text-xs font-semibold uppercase text-[#5C6460]">
                 <th className="min-w-[160px] px-3 py-3">Title</th>
                 <th className="min-w-[140px] px-3 py-3">Company</th>
                 <th className="min-w-[150px] px-3 py-3">Category / Location</th>

@@ -19,8 +19,8 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(true);
-  const [privacyAccepted, setPrivacyAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [communicationConsent, setCommunicationConsent] = useState(false);
   const [otp, setOtp] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
@@ -40,14 +40,14 @@ export default function RegisterPage() {
     validityDays?: number;
   } | null>(null);
 
-  const planName = planDetails?.name || (isPremium ? 'Premium Plan' : 'Free Plan');
+  const planName = planDetails?.name || (isPremium ? 'Premium Registration' : 'Free Registration');
   const planPrice = Number(
     planDetails?.totalPriceINR ??
       planDetails?.basePriceINR ??
       planDetails?.priceMonthlyINR ??
-      (isPremium ? 299 : 0)
+      (isPremium ? 353 : 0)
   );
-  const planDays = Number(planDetails?.validityDays ?? (isPremium ? 30 : 0));
+  const planDays = Number(planDetails?.validityDays ?? (isPremium ? 60 : 0));
 
   useEffect(() => {
     candidateApi
@@ -72,9 +72,15 @@ export default function RegisterPage() {
 
   useEffect(() => {
     if (!otpToast) return;
-    const t = window.setTimeout(() => setOtpToast(null), 8000);
+    const t = window.setTimeout(() => setOtpToast(null), 3000);
     return () => window.clearTimeout(t);
   }, [otpToast]);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error]);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -90,6 +96,10 @@ export default function RegisterPage() {
     }
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
+      return;
+    }
+    if (!termsAccepted || !privacyAccepted) {
+      setError('Please accept the Terms of Service & Privacy Policy to continue.');
       return;
     }
     const normalizedEmail = email.trim().toLowerCase();
@@ -495,8 +505,11 @@ export default function RegisterPage() {
                 <input
                   type="checkbox"
                   required
-                  checked={termsAccepted}
-                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  checked={termsAccepted && privacyAccepted}
+                  onChange={(e) => {
+                    setTermsAccepted(e.target.checked);
+                    setPrivacyAccepted(e.target.checked);
+                  }}
                 />
                 I accept the Terms of Service &amp; Privacy Policy
               </label>

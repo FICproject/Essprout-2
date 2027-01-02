@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { formatINR, formatDate } from '@essprout/utils';
 import type { JobSummary } from '@essprout/types';
-import { candidateApi, getStoredUser } from '../lib/api';
+import { API_URL, candidateApi, getStoredUser } from '../lib/api';
 
 interface JobApplicationModalProps {
   job: JobSummary;
@@ -262,30 +262,66 @@ export default function JobApplicationModal({
 
     setUploadingResume(true);
     try {
+      const mimeType =
+        file.type ||
+        (file.name.toLowerCase().endsWith('.docx')
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : file.name.toLowerCase().endsWith('.doc')
+          ? 'application/msword'
+          : 'application/pdf');
+
+      const { data } = await candidateApi.post('/storage/signed-upload', {
+        category: 'resume',
+        fileName: file.name,
+        mimeType,
+        sizeBytes: file.size || 1024,
+      });
+      const key = data?.data?.key;
+      const rawUploadUrl = String(data?.data?.url || '');
+      if (!key || !rawUploadUrl) {
+        throw new Error('Could not generate secure resume upload URL.');
+      }
+      const uploadUrl = /^https?:\/\//i.test(rawUploadUrl)
+        ? rawUploadUrl
+        : `${API_URL}${rawUploadUrl.startsWith('/api/v1/') ? rawUploadUrl.slice('/api/v1'.length) : rawUploadUrl}`;
+
+      const uploadRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      });
+      if (!uploadRes.ok) {
+        const errText = await uploadRes.text().catch(() => '');
+        let msg = 'Failed to upload resume bytes to storage. Please try again.';
+        try {
+          const parsed = JSON.parse(errText);
+          if (parsed?.message) msg = parsed.message;
+        } catch {
+          // keep default message
+        }
+        throw new Error(msg);
+      }
+
+      await candidateApi.post('/candidates/me/resumes', {
+        s3Key: key,
+        fileName: file.name,
+        mimeType,
+        sizeBytes: file.size || 1024,
+      });
+
       const localUrl = URL.createObjectURL(file);
       if (resumePreviewUrl) URL.revokeObjectURL(resumePreviewUrl);
       setResumePreviewUrl(localUrl);
+      setResumeKey(key);
       setResumeFileName(file.name);
       setResumeFileSize(file.size);
-
-      // Register resume metadata via existing backend endpoint if available
-      try {
-        const { data } = await candidateApi.post('/candidates/me/resume', {
-          fileName: file.name,
-          mimeType: file.type || 'application/pdf',
-          sizeBytes: file.size,
-        });
-        if (data?.data?.s3Key) {
-          setResumeKey(data.data.s3Key);
-        } else if (data?.data?.resumeS3Key) {
-          setResumeKey(data.data.resumeS3Key);
-        } else {
-          setResumeKey(`resumes/${Date.now()}-${file.name}`);
-        }
-      } catch {
-        // Fallback key keeps workflow smooth
-        setResumeKey(`resumes/${Date.now()}-${file.name}`);
-      }
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to upload resume. Please choose a valid PDF, DOC, or DOCX file (max 5 MB).'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
     } finally {
       setUploadingResume(false);
     }

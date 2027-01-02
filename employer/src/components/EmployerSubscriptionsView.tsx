@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, RefreshCw } from 'lucide-react';
 import { formatINR } from '@essprout/utils';
 import { employerApi } from '../lib/api';
 
@@ -162,13 +162,23 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
 
       {/* 1. My Current Plan */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-serif text-xl font-bold text-[#151515]">My Current Plan</h2>
-          {activeSubscriptions.length > 0 && (
-            <span className="rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-              {activeSubscriptions.length} Active
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={load}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E6E3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
+            >
+              <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            {activeSubscriptions.length > 0 && (
+              <span className="rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
+                {activeSubscriptions.length} Active
+              </span>
+            )}
+          </div>
         </div>
 
         {loading ? (
@@ -201,15 +211,32 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
                 ? matchedPlan.features
                 : [];
 
-              const jobTotal = Number(s.credits?.jobTotal ?? 0);
-              const jobUsed = Number(s.credits?.jobUsed ?? 0);
+              const inferredNameCredits = (() => {
+                const cat = String(snap.category || matchedPlan?.category || 'job_posting');
+                if (!['job_posting', 'combo'].includes(cat)) return 0;
+                const m = String(planName).match(/\b(\d+)\s+job\s+postings?\b/i);
+                return m ? Number(m[1]) : 0;
+              })();
+
+              const jobTotal =
+                Number(s.credits?.jobTotal ?? 0) ||
+                Number(snap.credits?.jobCredits ?? 0) ||
+                Number(matchedPlan?.credits?.jobCredits ?? 0) ||
+                inferredNameCredits;
+              const jobUsed = Math.min(jobTotal > 0 ? Math.max(jobTotal, Number(s.credits?.jobUsed ?? 0)) : Number(s.credits?.jobUsed ?? 0), Number(s.credits?.jobUsed ?? 0));
               const jobRemaining = Math.max(0, jobTotal - jobUsed);
 
-              const viewTotal = Number(s.credits?.candidateViewTotal ?? 0);
+              const viewTotal =
+                Number(s.credits?.candidateViewTotal ?? 0) ||
+                Number(snap.credits?.candidateViews ?? 0) ||
+                Number(matchedPlan?.credits?.candidateViews ?? 0);
               const viewUsed = Number(s.credits?.candidateViewUsed ?? 0);
               const viewRemaining = Math.max(0, viewTotal - viewUsed);
 
-              const hotTotal = Number(s.credits?.hotJobTotal ?? s.credits?.leadTotal ?? 0);
+              const hotTotal =
+                Number(s.credits?.hotJobTotal ?? s.credits?.leadTotal ?? 0) ||
+                Number(snap.credits?.hotJobCredits ?? snap.credits?.leadCredits ?? 0) ||
+                Number(matchedPlan?.credits?.hotJobCredits ?? matchedPlan?.credits?.leadCredits ?? 0);
               const hotUsed = Number(s.credits?.hotJobUsed ?? s.credits?.leadUsed ?? 0);
               const hotRemaining = Math.max(0, hotTotal - hotUsed);
 
@@ -259,25 +286,64 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
                     </div>
                   </div>
 
-                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                    <div className="rounded-xl border border-[#E2E6E3] bg-[#EAEFF5]/40 p-3 text-center">
-                      <p className="text-xl font-bold text-[#2C4364]">{jobRemaining}</p>
-                      <p className="text-[11px] font-medium text-[#5C6460]">
-                        Remaining Job Credits ({jobUsed}/{jobTotal} used)
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-[#E2E6E3] bg-[#EAEFF5]/40 p-3 text-center">
-                      <p className="text-xl font-bold text-[#2C4364]">{viewRemaining}</p>
-                      <p className="text-[11px] font-medium text-[#5C6460]">
-                        Remaining Candidate Views ({viewUsed}/{viewTotal} used)
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-[#E2E6E3] bg-[#EAEFF5]/40 p-3 text-center">
-                      <p className="text-xl font-bold text-[#2C4364]">{hotRemaining}</p>
-                      <p className="text-[11px] font-medium text-[#5C6460]">
-                        Remaining Hot / Lead Credits ({hotUsed}/{hotTotal} used)
-                      </p>
-                    </div>
+                  <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
+                    {[
+                      {
+                        labelShort: 'Jobs Left',
+                        labelFull: 'Remaining Job Credits',
+                        remaining: jobRemaining,
+                        used: jobUsed,
+                        total: jobTotal,
+                        accent: 'bg-[#2C4364]',
+                      },
+                      {
+                        labelShort: 'Views Left',
+                        labelFull: 'Remaining Candidate Views',
+                        remaining: viewRemaining,
+                        used: viewUsed,
+                        total: viewTotal,
+                        accent: 'bg-[#079B55]',
+                      },
+                      {
+                        labelShort: 'Hot / Leads',
+                        labelFull: 'Remaining Hot / Lead Credits',
+                        remaining: hotRemaining,
+                        used: hotUsed,
+                        total: hotTotal,
+                        accent: 'bg-[#D97706]',
+                      },
+                    ].map((tile) => {
+                      const pct = tile.total > 0 ? Math.min(100, Math.round((tile.used / tile.total) * 100)) : 0;
+                      return (
+                        <div
+                          key={tile.labelShort}
+                          className="flex flex-col justify-between rounded-xl border border-[#DCE3EB] bg-gradient-to-b from-[#F8FAFC] to-[#EEF3F8] p-2.5 sm:p-3.5"
+                        >
+                          <div className="text-center">
+                            <p className="text-lg font-bold leading-tight text-[#1F3048] tabular-nums sm:text-2xl">
+                              {tile.remaining}
+                            </p>
+                            <p className="mt-0.5 text-[10px] font-semibold text-[#2C4364] sm:hidden">
+                              {tile.labelShort}
+                            </p>
+                            <p className="mt-0.5 hidden text-[11px] font-semibold text-[#2C4364] sm:block">
+                              {tile.labelFull}
+                            </p>
+                          </div>
+                          <div className="mt-2">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
+                              <div
+                                className={`h-full rounded-full transition-all ${tile.accent}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <p className="mt-1 text-center text-[10px] font-medium text-[#5C6460] tabular-nums">
+                              {tile.used}/{tile.total} used
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {features.length > 0 && (

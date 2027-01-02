@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Search, ArrowLeft, Building2, ExternalLink } from 'lucide-react';
+import { Search, ArrowLeft, Building2, Download, Eye } from 'lucide-react';
 import { adminApi } from '../lib/api';
+import {
+  downloadDocFile,
+  getPreviewBlobUrl,
+  isImageDocUrl,
+  isPdfDocUrl,
+  revokePreviewUrl,
+  type PreviewUrlResult,
+} from '../lib/docPreview';
 
 interface CandidateRow {
   _id: string;
@@ -28,6 +36,50 @@ export function CandidatesManagementView() {
   const [candidateDetails, setCandidateDetails] = useState<any>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [expandedAppId, setExpandedAppId] = useState<string | null>(null);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ label: string; url: string } | null>(null);
+  const [previewResolved, setPreviewResolved] = useState<PreviewUrlResult | null>(null);
+
+  useEffect(() => {
+    if (!previewDoc?.url) {
+      setPreviewResolved(null);
+      return;
+    }
+    const next = getPreviewBlobUrl(previewDoc.url);
+    setPreviewResolved(next);
+    return () => revokePreviewUrl(next);
+  }, [previewDoc?.url]);
+
+  async function handleResumeAction(resume: any, mode: 'view' | 'download') {
+    setResumeBusy(true);
+    setError(null);
+    try {
+      let url: string | null = resume?.url || null;
+      const key = resume?.s3Key || resume?.key;
+      if (!url && key) {
+        if (/^(data:|https?:\/\/|\/)/i.test(String(key))) {
+          url = String(key);
+        } else {
+          const { data } = await adminApi.post('/storage/signed-download', { key });
+          url = data?.data?.downloadUrl || data?.data?.url || null;
+        }
+      }
+      if (!url) {
+        setError('Resume file is unavailable for this candidate.');
+        return;
+      }
+      const label = resume?.fileName || 'resume.pdf';
+      if (mode === 'view') {
+        setPreviewDoc({ label, url });
+      } else {
+        downloadDocFile(url, label);
+      }
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Could not access resume file.');
+    } finally {
+      setResumeBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!feedback) return;
@@ -270,22 +322,34 @@ export function CandidatesManagementView() {
               {latestResume && (
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6] px-4 py-3 text-xs">
                   <div>
-                    <p className="font-semibold text-[#151515]">Resume: {latestResume.fileName}</p>
+                    <p className="font-semibold text-[#151515]">Resume: {latestResume.fileName || 'Candidate Resume'}</p>
                     {latestResume.uploadedAt && (
                       <p className="text-[11px] text-[#5C6460]">
                         Uploaded {new Date(latestResume.uploadedAt).toLocaleDateString('en-IN')}
                       </p>
                     )}
                   </div>
-                  {latestResume.url && (
-                    <a
-                      href={latestResume.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#1E354D] px-3 py-1.5 font-semibold text-white hover:bg-[#152638]"
-                    >
-                      View / Download <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                  {latestResume.url || latestResume.s3Key || latestResume.key ? (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={resumeBusy}
+                        onClick={() => handleResumeAction(latestResume, 'view')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#1E354D] px-3 py-1.5 font-semibold text-white hover:bg-[#152638] disabled:opacity-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resumeBusy}
+                        onClick={() => handleResumeAction(latestResume, 'download')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E6E3] bg-white px-3 py-1.5 font-semibold text-[#1E354D] hover:border-[#1E354D] disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-[#5C6460]">File not available</span>
                   )}
                 </div>
               )}
@@ -410,6 +474,68 @@ export function CandidatesManagementView() {
               )}
             </div>
           </>
+        )}
+
+        {previewDoc && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-6"
+            onClick={() => setPreviewDoc(null)}
+          >
+            <div
+              className="flex h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E2E6E3] bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6E3] px-4 py-3 sm:px-5">
+                <h3 className="truncate font-serif text-base font-bold text-[#151515] sm:text-lg">
+                  {previewDoc.label}
+                </h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadDocFile(previewDoc.url, previewDoc.label)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#1E354D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#152638]"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDoc(null)}
+                    className="rounded-lg border border-[#E2E6E3] px-3 py-1.5 text-xs font-semibold text-[#5C6460] hover:bg-[#F7F8F6]"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F7F8F6] p-3 sm:p-4">
+                {!previewResolved?.url ? (
+                  <p className="text-xs text-[#5C6460]">Preparing preview...</p>
+                ) : isImageDocUrl(previewDoc.url, previewDoc.label) ? (
+                  <img
+                    src={previewResolved.url}
+                    alt={previewDoc.label}
+                    className="max-h-full max-w-full rounded-lg border border-[#E2E6E3] bg-white object-contain shadow-sm"
+                  />
+                ) : isPdfDocUrl(previewDoc.url, previewDoc.label) ? (
+                  <iframe
+                    title={previewDoc.label}
+                    src={previewResolved.url}
+                    className="h-full w-full rounded-lg border border-[#E2E6E3] bg-white"
+                  />
+                ) : (
+                  <div className="max-w-md space-y-3 rounded-xl border border-[#E2E6E3] bg-white p-6 text-center text-xs text-[#5C6460]">
+                    <p>Inline preview is not available for this file type. Use Download to inspect it.</p>
+                    <button
+                      type="button"
+                      onClick={() => downloadDocFile(previewDoc.url, previewDoc.label)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E354D] px-4 py-2 font-semibold text-white hover:bg-[#152638]"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download Resume
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

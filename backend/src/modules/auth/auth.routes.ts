@@ -18,6 +18,8 @@ import { OtpLogModel, RoleModel, SessionModel, UserRoleModel } from '../../datab
 import { CandidateProfile } from '../../database/models/CandidateProfile.js';
 import { CompanyModel } from '../../database/models/Company.js';
 import { EmployerUserModel } from '../../database/models/EmployerExtras.js';
+import { Payment } from '../../database/models/Payment.js';
+import { Subscription, SubscriptionPlan } from '../../database/models/Subscription.js';
 import { env } from '../../config/env.js';
 import { authenticate, type AuthenticatedRequest } from '../../middleware/auth.middleware.js';
 import type { RequestWithId } from '../../middleware/requestId.middleware.js';
@@ -82,15 +84,45 @@ authRouter.post('/register', async (req: RequestWithId, res, next) => {
       if (gstRaw && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstRaw)) {
         res.status(400).json({
           success: false,
-          message: 'Invalid GST Number format. Expected 15-character GSTIN (e.g. 29ABCDE1234F1Z5).',
+          message: 'Invalid GSTIN format. Expected 15 characters (e.g. 33ABCDE1234F1Z5).',
         });
         return;
       }
       const panRaw = str(b.panNumber).toUpperCase();
+      if (b.fullRegistration && !panRaw) {
+        res.status(400).json({
+          success: false,
+          message: 'PAN Number is required (10 characters, e.g. ABCDE1234F).',
+        });
+        return;
+      }
       if (panRaw && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panRaw)) {
         res.status(400).json({
           success: false,
-          message: 'Invalid PAN Number format. Expected 10-character PAN (e.g. ABCDE1234F).',
+          message: 'Invalid PAN Number format. Expected 10 characters (e.g. ABCDE1234F).',
+        });
+        return;
+      }
+      const aadhaarRaw = str(b.aadhaarNumber).replace(/\D/g, '');
+      if (b.fullRegistration && !aadhaarRaw) {
+        res.status(400).json({
+          success: false,
+          message: 'Aadhaar Number is required (12 digits, e.g. 234567890123).',
+        });
+        return;
+      }
+      if (aadhaarRaw && !/^\d{12}$/.test(aadhaarRaw)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid Aadhaar Number format. Expected exactly 12 digits (e.g. 234567890123).',
+        });
+        return;
+      }
+      const cinRaw = str(b.registrationNumber).toUpperCase();
+      if (cinRaw && !/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(cinRaw)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid CIN format. Expected exactly 21 characters (e.g. U12345TN2020PTC123456).',
         });
         return;
       }
@@ -178,6 +210,7 @@ authRouter.post('/register', async (req: RequestWithId, res, next) => {
         cinOrLlpin: str(b.registrationNumber)?.toUpperCase(),
         gstin: str(b.gstNumber)?.toUpperCase(),
         pan: str(b.panNumber)?.toUpperCase(),
+        aadhaarNumber: str(b.aadhaarNumber)?.replace(/\D/g, '') || undefined,
         tan: str(b.tanNumber)?.toUpperCase(),
         businessType: str(b.companyType),
         website: str(b.website),
@@ -219,6 +252,111 @@ authRouter.post('/register', async (req: RequestWithId, res, next) => {
         userId: user._id,
         role: 'company_owner',
       });
+
+      const rzpOrderId = str(b.razorpayOrderId);
+      const rzpPaymentId = str(b.razorpayPaymentId);
+      const selectedPlanCode = str(b.selectedPlanCode);
+      if (rzpOrderId || rzpPaymentId) {
+        try {
+          const paidAt = new Date();
+          const planDoc = selectedPlanCode
+            ? await SubscriptionPlan.findOne({ code: selectedPlanCode }).lean()
+            : null;
+          const validityDays = planDoc?.validityDays || 30;
+          const endsAt = new Date(paidAt.getTime() + validityDays * 86400000);
+          const basePrice = Number(planDoc?.basePriceINR ?? planDoc?.priceMonthlyINR ?? 0);
+          const gstPercent = planDoc?.gstApplicable ? Number(planDoc?.gstPercent ?? 18) : 0;
+          const gstAmount = Math.round((basePrice * gstPercent) / 100);
+          const totalINR = basePrice + gstAmount;
+          let payDoc = rzpOrderId
+            ? await Payment.findOne({ razorpayOrderId: rzpOrderId })
+            : null;
+          if (!payDoc && rzpPaymentId) {
+            payDoc = await Payment.findOne({ razorpayPaymentId: rzpPaymentId });
+          }
+          if (payDoc) {
+            payDoc.userId = user._id;
+            payDoc.companyId = company._id;
+            payDoc.userRole = user.role;
+            if (rzpPaymentId) payDoc.razorpayPaymentId = rzpPaymentId;
+            if (selectedPlanCode && !payDoc.planCode) payDoc.planCode = selectedPlanCode;
+            if (planDoc?._id && !payDoc.planId) payDoc.planId = planDoc._id;
+            if (planDoc?.name && !payDoc.planName) payDoc.planName = planDoc.name;
+            payDoc.status = 'paid';
+            payDoc.paidAt = paidAt;
+            await payDoc.save();
+          } else {
+            payDoc = await Payment.create({
+              userId: user._id,
+              companyId: company._id,
+              userRole: user.role,
+              planId: planDoc?._id,
+              planCode: selectedPlanCode || planDoc?.code,
+              planName: planDoc?.name || 'Company Subscription',
+              purpose: 'company_subscription',
+              amountINR: totalINR,
+              currency: 'INR',
+              billingCycle: 'monthly',
+              validityDays,
+              razorpayOrderId: rzpOrderId || `reg_${Date.now()}`,
+              razorpayPaymentId: rzpPaymentId,
+              invoiceNumber: `ESS-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+              status: 'paid',
+              paidAt,
+            });
+          }
+
+          await Subscription.findOneAndUpdate(
+            { paymentId: payDoc._id },
+            {
+              $setOnInsert: {
+                userId: user._id,
+                companyId: company._id,
+                planId: planDoc?._id ?? payDoc.planId,
+                planCode: payDoc.planCode || planDoc?.code || 'EMPLOYER_PLAN',
+                billingCycle: payDoc.billingCycle || 'monthly',
+                paymentId: payDoc._id,
+              },
+              $set: {
+                status: 'active',
+                paymentStatus: 'paid',
+                startsAt: paidAt,
+                endsAt,
+                razorpayOrderId: payDoc.razorpayOrderId,
+                razorpayPaymentId: payDoc.razorpayPaymentId,
+                invoiceNumber: payDoc.invoiceNumber,
+                ...(planDoc
+                  ? {
+                      planSnapshot: {
+                        name: planDoc.name,
+                        category: planDoc.category,
+                        basePriceINR: basePrice,
+                        gstPercent,
+                        gstAmountINR: gstAmount,
+                        totalPriceINR: payDoc.amountINR,
+                        validityDays,
+                        features: planDoc.features ?? [],
+                      },
+                      credits: {
+                        jobTotal: planDoc.credits?.jobCredits ?? 0,
+                        jobUsed: 0,
+                        candidateViewTotal: planDoc.credits?.candidateViews ?? 0,
+                        candidateViewUsed: 0,
+                        hotJobTotal: planDoc.credits?.hotJobCredits ?? 0,
+                        hotJobUsed: 0,
+                        leadTotal: planDoc.credits?.leadCredits ?? 0,
+                        leadUsed: 0,
+                      },
+                    }
+                  : {}),
+              },
+            },
+            { upsert: true }
+          );
+        } catch (syncErr) {
+          console.error('Registration payment sync failed:', syncErr);
+        }
+      }
     }
 
     void recordAuditLog({
@@ -444,16 +582,9 @@ authRouter.post('/reset-password', async (req: RequestWithId, res, next) => {
 authRouter.post('/login', async (req: RequestWithId, res, next) => {
   try {
     const parsed = loginSchema.parse(req.body);
-    const normalizedEmail = parsed.email.trim().toLowerCase();
-    let user = await UserModel.findOne({ email: normalizedEmail, isDeleted: false });
-    if (!user) {
-      const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      user = await UserModel.findOne({
-        email: { $regex: `^${escapedEmail}$`, $options: 'i' },
-        isDeleted: false,
-      });
-    }
-    if (!user || !(await bcrypt.compare(parsed.password, user.passwordHash))) {
+    const exactEmail = parsed.email.trim();
+    const user = await UserModel.findOne({ email: exactEmail, isDeleted: false });
+    if (!user || user.email !== exactEmail || !(await bcrypt.compare(parsed.password, user.passwordHash))) {
       res.status(401).json({ success: false, message: 'Invalid credentials' });
       return;
     }

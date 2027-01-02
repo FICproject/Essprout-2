@@ -38,6 +38,7 @@ import {
 } from '../../middleware/auth.middleware.js';
 import type { RequestWithId } from '../../middleware/requestId.middleware.js';
 import { recordAuditLog } from '../../services/audit.service.js';
+import { reconcileSubscriptionsCredits } from '../../services/quota.service.js';
 
 export const paymentsRouter = Router();
 
@@ -425,6 +426,31 @@ paymentsRouter.patch(
   }
 );
 
+paymentsRouter.delete(
+  '/career-services/catalog/:id',
+  authenticate,
+  requirePermission(PERMISSIONS.MANAGE_PAYMENTS),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const deleted = await ServiceCatalogueModel.findByIdAndDelete(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ success: false, message: 'Service not found' });
+        return;
+      }
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: 'CAREER_SERVICE_DELETED',
+        targetType: 'ServiceCatalogue',
+        targetId: String(req.params.id),
+        requestId: req.requestId,
+      });
+      res.json({ success: true, message: 'Career service deleted', data: deleted });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 paymentsRouter.get(
   '/career-services/orders',
   authenticate,
@@ -434,9 +460,30 @@ paymentsRouter.get(
       const orders = await CareerServiceOrder.find()
         .populate('candidateId', 'fullName email')
         .populate('assignedProviderId', 'fullName email')
+        .populate('paymentId', 'amountINR status razorpayPaymentId razorpayOrderId paidAt')
         .sort({ createdAt: -1 })
         .lean();
-      res.json({ success: true, message: 'Career service orders fetched', data: orders });
+
+      // Deduplicate repeated identical unpaid/pending orders for the same candidate + service + day
+      const seenKeys = new Set<string>();
+      const deduped = orders.filter((o: any) => {
+        const pay = o.paymentId && typeof o.paymentId === 'object' ? o.paymentId : null;
+        const isPaid = String(pay?.status || '').toLowerCase() === 'paid' || o.status === 'scheduled' || o.status === 'completed';
+        const candKey = String(o.candidateId?._id || o.candidateId || '');
+        const svcKey = String(o.serviceType || o.serviceTitle || '');
+        const dayKey = o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '';
+        const composite = `${candKey}|${svcKey}|${dayKey}`;
+        if (isPaid) {
+          seenKeys.add(composite);
+          return true;
+        }
+        // Skip duplicate pending_payment entries on the same day for the same candidate+service
+        if (seenKeys.has(composite)) return false;
+        seenKeys.add(composite);
+        return true;
+      });
+
+      res.json({ success: true, message: 'Career service orders fetched', data: deduped });
     } catch (err) {
       next(err);
     }
@@ -448,7 +495,7 @@ paymentsRouter.get('/me', authenticate, async (req: AuthenticatedRequest, res, n
     const filter = req.user?.companyId
       ? { $or: [{ userId: req.user.id }, { companyId: req.user.companyId }] }
       : { userId: req.user!.id };
-    const [payments, subscriptions, serviceOrders, invoices] = await Promise.all([
+    const [payments, rawSubscriptions, serviceOrders, invoices] = await Promise.all([
       Payment.find(filter).sort({ createdAt: -1 }).lean(),
       Subscription.find(filter).sort({ createdAt: -1 }).lean(),
       CareerServiceOrder.find({ candidateId: req.user!.id }).sort({ createdAt: -1 }).lean(),
@@ -456,6 +503,9 @@ paymentsRouter.get('/me', authenticate, async (req: AuthenticatedRequest, res, n
         ? EmployerInvoiceModel.find({ companyId: req.user.companyId }).sort({ createdAt: -1 }).lean()
         : Promise.resolve([]),
     ]);
+    const subscriptions = req.user?.companyId
+      ? await reconcileSubscriptionsCredits(rawSubscriptions, req.user.companyId)
+      : rawSubscriptions;
     res.json({
       success: true,
       message: 'Billing history fetched',
@@ -570,7 +620,7 @@ async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: 
   const durationDays =
     payment.validityDays ??
     planDoc?.validityDays ??
-    (billingCycle === 'yearly' ? 365 : 30);
+    (payment.purpose === 'candidate_premium' ? 60 : billingCycle === 'yearly' ? 365 : 30);
   const now = new Date();
   const endsAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
@@ -614,13 +664,15 @@ async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: 
         $setOnInsert: {
           userId: payment.userId,
           planId: planDoc?._id ?? payment.planId,
-          planCode: payment.planCode || planDoc?.code || 'CANDIDATE_PREMIUM',
+          planCode: payment.planCode || planDoc?.code || 'candidate_premium',
           billingCycle,
+          paymentId: payment._id,
+        },
+        $set: {
           status: 'active',
           paymentStatus: 'paid',
           startsAt: now,
           endsAt,
-          paymentId: payment._id,
           razorpayOrderId: payment.razorpayOrderId,
           razorpayPaymentId: payment.razorpayPaymentId,
           invoiceNumber: payment.invoiceNumber,
@@ -640,11 +692,13 @@ async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: 
           planId: planDoc?._id ?? payment.planId,
           planCode: payment.planCode || planDoc?.code || 'EMPLOYER_GROWTH',
           billingCycle,
+          paymentId: payment._id,
+        },
+        $set: {
           status: 'active',
           paymentStatus: 'paid',
           startsAt: now,
           endsAt,
-          paymentId: payment._id,
           razorpayOrderId: payment.razorpayOrderId,
           razorpayPaymentId: payment.razorpayPaymentId,
           invoiceNumber: payment.invoiceNumber,

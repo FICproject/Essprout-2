@@ -290,6 +290,7 @@ interviewsRouter.get(
     try {
       const interviews = await Interview.find()
         .populate('candidateId', 'fullName email')
+        .populate('jobId', 'title branchId')
         .populate('clientId', 'companyName')
         .populate('requirementId', 'title')
         .sort({ scheduledAt: 1 })

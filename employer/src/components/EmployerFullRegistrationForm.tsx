@@ -67,6 +67,7 @@ export function EmployerFullRegistrationForm({
   const [registrationNumber, setRegistrationNumber] = useState('');
   const [gstNumber, setGstNumber] = useState('');
   const [panNumber, setPanNumber] = useState('');
+  const [aadhaarNumber, setAadhaarNumber] = useState('');
   const [tanNumber, setTanNumber] = useState('');
   const [workplaceType, setWorkplaceType] = useState('');
   const [mission, setMission] = useState('');
@@ -183,14 +184,24 @@ export function EmployerFullRegistrationForm({
         setError('Company contact number must be a valid 10-digit Indian mobile starting with 6, 7, 8, or 9.');
         return false;
       }
+      const cleanCin = registrationNumber.trim().toUpperCase();
+      if (!cleanCin || !/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(cleanCin)) {
+        setError('CIN must be exactly 21 characters (e.g. U12345TN2020PTC123456).');
+        return false;
+      }
       const cleanGst = gstNumber.trim().toUpperCase();
-      if (cleanGst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(cleanGst)) {
-        setError('GST Number must be a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5).');
+      if (!cleanGst || !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(cleanGst)) {
+        setError('GSTIN must be exactly 15 characters (e.g. 33ABCDE1234F1Z5).');
         return false;
       }
       const cleanPan = panNumber.trim().toUpperCase();
-      if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
-        setError('PAN Number must be a valid 10-character PAN (e.g. ABCDE1234F).');
+      if (!cleanPan || !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+        setError('PAN Number is required and must be exactly 10 characters (e.g. ABCDE1234F).');
+        return false;
+      }
+      const cleanAadhaar = aadhaarNumber.replace(/\D/g, '');
+      if (!/^\d{12}$/.test(cleanAadhaar)) {
+        setError('Aadhaar Number is required and must be exactly 12 digits (e.g. 234567890123).');
         return false;
       }
       const cleanTan = tanNumber.trim().toUpperCase();
@@ -253,6 +264,7 @@ export function EmployerFullRegistrationForm({
         registrationNumber,
         gstNumber,
         panNumber: panNumber || undefined,
+        aadhaarNumber: aadhaarNumber.replace(/\D/g, '') || undefined,
         tanNumber: tanNumber || undefined,
         workplaceType: workplaceType || undefined,
         mission: mission || undefined,
@@ -587,41 +599,45 @@ export function EmployerFullRegistrationForm({
             />
           </div>
           <div>
-            <label className="text-[11px] font-semibold">Reg. Number (CIN/LLPIN) *</label>
+            <label className="text-[11px] font-semibold">CIN Number *</label>
             <input
               required
               maxLength={21}
-              placeholder="CIN (21 chars) or LLPIN (7 chars)"
+              pattern="[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}"
+              title="Enter a valid 21-character CIN (e.g. U12345TN2020PTC123456)"
+              placeholder="e.g. U12345TN2020PTC123456"
               value={registrationNumber}
               onChange={(e) => setRegistrationNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 21))}
               className={inputCls}
             />
-            {registrationNumber.length > 0 && registrationNumber.length !== 7 && registrationNumber.length !== 21 && (
+            {registrationNumber.length > 0 && !/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(registrationNumber) && (
               <p className="mt-1 text-[10px] text-red-600">
-                Enter a valid CIN (21 characters) or LLPIN (7 characters).
+                Enter exactly 21 characters (e.g. U12345TN2020PTC123456).
               </p>
             )}
           </div>
           <div>
-            <label className="text-[11px] font-semibold">GST Number</label>
+            <label className="text-[11px] font-semibold">GSTIN Number *</label>
             <input
+              required
               maxLength={15}
-              placeholder="e.g. 29ABCDE1234F1Z5"
+              placeholder="e.g. 33ABCDE1234F1Z5"
               pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
-              title="Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5)"
+              title="Enter a valid 15-character GSTIN (e.g. 33ABCDE1234F1Z5)"
               value={gstNumber}
               onChange={(e) => setGstNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 15))}
               className={inputCls}
             />
             {gstNumber.length > 0 && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstNumber) && (
               <p className="mt-1 text-[10px] text-red-600">
-                Format: 2 digits + PAN (10 chars) + 1 char + Z + 1 char (e.g. 29ABCDE1234F1Z5).
+                Expected 15 characters (e.g. 33ABCDE1234F1Z5).
               </p>
             )}
           </div>
           <div>
-            <label className="text-[11px] font-semibold">PAN Number</label>
+            <label className="text-[11px] font-semibold">PAN Number *</label>
             <input
+              required
               maxLength={10}
               placeholder="e.g. ABCDE1234F"
               pattern="[A-Z]{5}[0-9]{4}[A-Z]"
@@ -632,7 +648,26 @@ export function EmployerFullRegistrationForm({
             />
             {panNumber.length > 0 && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber) && (
               <p className="mt-1 text-[10px] text-red-600">
-                Format: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F).
+                Expected 10 characters: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F).
+              </p>
+            )}
+          </div>
+          <div>
+            <label className="text-[11px] font-semibold">Aadhaar Number *</label>
+            <input
+              required
+              inputMode="numeric"
+              maxLength={12}
+              placeholder="e.g. 234567890123"
+              pattern="\d{12}"
+              title="Enter exactly 12 digits (e.g. 234567890123)"
+              value={aadhaarNumber}
+              onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+              className={inputCls}
+            />
+            {aadhaarNumber.length > 0 && !/^\d{12}$/.test(aadhaarNumber) && (
+              <p className="mt-1 text-[10px] text-red-600">
+                Expected exactly 12 digits (e.g. 234567890123).
               </p>
             )}
           </div>

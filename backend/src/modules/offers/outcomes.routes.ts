@@ -228,10 +228,179 @@ offersRouter.get(
         filter.applicationId = { $in: appIds };
       }
       const offers = await OfferModel.find(filter)
-        .populate('candidateId', 'fullName email')
+        .populate('candidateId', 'fullName email phone')
+        .populate({
+          path: 'applicationId',
+          select: 'status jobId branchId',
+          populate: { path: 'jobId', select: 'title location' },
+        })
+        .populate('companyId', 'name')
         .sort({ createdAt: -1 })
         .lean();
       res.json({ success: true, message: 'Company offers fetched', data: offers });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const updateOfferSchema = z.object({
+  offeredCTCINR: z.number().positive().optional(),
+  joiningDate: z.string().min(1).optional(),
+  preJoiningMilestones: z.array(z.string().min(1)).optional(),
+});
+
+offersRouter.patch(
+  '/:id',
+  authenticate,
+  authorizeRoles(
+    'company_owner',
+    'employer_hr',
+    'recruitment_manager',
+    'hr_head',
+    'hr_operations_manager',
+    'super_admin'
+  ),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const parsed = updateOfferSchema.parse(req.body);
+      const offer = await OfferModel.findById(req.params.id);
+      if (!offer) {
+        res.status(404).json({ success: false, message: 'Offer not found' });
+        return;
+      }
+      if (req.user!.companyId && req.user!.role !== 'super_admin') {
+        if (offer.companyId?.toString() !== req.user!.companyId) {
+          res.status(403).json({ success: false, message: 'Forbidden: company scope mismatch' });
+          return;
+        }
+        const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user!);
+        if (authorizedBranches !== null && offer.applicationId) {
+          const app = await ApplicationModel.findById(offer.applicationId).select('branchId').lean();
+          if (!app?.branchId || !authorizedBranches.includes(app.branchId.toString())) {
+            res.status(403).json({
+              success: false,
+              message: 'Forbidden: offer belongs to an unassigned branch',
+            });
+            return;
+          }
+        }
+      }
+      if (offer.status === 'withdrawn' || offer.status === 'declined') {
+        res.status(400).json({
+          success: false,
+          message: `Cannot edit an offer that is already ${offer.status}`,
+        });
+        return;
+      }
+      if (parsed.offeredCTCINR !== undefined) offer.offeredCTCINR = parsed.offeredCTCINR;
+      if (parsed.joiningDate) offer.joiningDate = new Date(parsed.joiningDate);
+      if (parsed.preJoiningMilestones) offer.preJoiningMilestones = parsed.preJoiningMilestones;
+      await offer.save();
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: 'OFFER_UPDATED',
+        targetType: 'Offer',
+        targetId: offer.id,
+        requestId: req.requestId,
+      });
+
+      res.json({ success: true, message: 'Offer updated', data: offer });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const offerStatusUpdateSchema = z.object({
+  status: z.enum(['released', 'accepted', 'declined', 'withdrawn']),
+  note: z.string().optional(),
+});
+
+offersRouter.patch(
+  '/:id/status',
+  authenticate,
+  authorizeRoles(
+    'company_owner',
+    'employer_hr',
+    'recruitment_manager',
+    'hr_head',
+    'hr_operations_manager',
+    'super_admin'
+  ),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const parsed = offerStatusUpdateSchema.parse(req.body);
+      const offer = await OfferModel.findById(req.params.id);
+      if (!offer) {
+        res.status(404).json({ success: false, message: 'Offer not found' });
+        return;
+      }
+      if (req.user!.companyId && req.user!.role !== 'super_admin') {
+        if (offer.companyId?.toString() !== req.user!.companyId) {
+          res.status(403).json({ success: false, message: 'Forbidden: company scope mismatch' });
+          return;
+        }
+        const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user!);
+        if (authorizedBranches !== null && offer.applicationId) {
+          const app = await ApplicationModel.findById(offer.applicationId).select('branchId').lean();
+          if (!app?.branchId || !authorizedBranches.includes(app.branchId.toString())) {
+            res.status(403).json({
+              success: false,
+              message: 'Forbidden: offer belongs to an unassigned branch',
+            });
+            return;
+          }
+        }
+      }
+      offer.status = parsed.status;
+      if (parsed.note) offer.candidateResponseNote = parsed.note;
+      if (parsed.status === 'accepted' || parsed.status === 'declined') {
+        offer.candidateRespondedAt = new Date();
+      }
+      await offer.save();
+
+      if (offer.applicationId) {
+        const nextAppStatus =
+          parsed.status === 'accepted'
+            ? 'offer_accepted'
+            : parsed.status === 'released'
+              ? 'offer_released'
+              : 'rejected';
+        await ApplicationModel.findByIdAndUpdate(offer.applicationId, {
+          status: nextAppStatus,
+          $push: {
+            history: {
+              status: nextAppStatus,
+              changedBy: req.user!.id,
+              changedAt: new Date(),
+              reason: parsed.note || `Offer marked ${parsed.status}`,
+            },
+          },
+        });
+      }
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: `OFFER_${parsed.status.toUpperCase()}`,
+        targetType: 'Offer',
+        targetId: offer.id,
+        requestId: req.requestId,
+        reason: parsed.note,
+      });
+
+      await dispatchNotification({
+        userId: offer.candidateId.toString(),
+        eventKey: `OFFER_${parsed.status.toUpperCase()}`,
+        title: `Offer ${parsed.status.charAt(0).toUpperCase() + parsed.status.slice(1)}`,
+        message: parsed.note
+          ? `Your offer status was updated to ${parsed.status}. Note: ${parsed.note}`
+          : `Your offer status was updated to ${parsed.status}.`,
+        type: 'offer',
+      });
+
+      res.json({ success: true, message: `Offer marked ${parsed.status}`, data: offer });
     } catch (err) {
       next(err);
     }
@@ -349,9 +518,15 @@ placementsRouter.get(
         }
       }
       const placements = await PlacementModel.find(filter)
-        .populate('candidateId', 'fullName email')
+        .populate('candidateId', 'fullName email phone')
         .populate('companyId', 'name')
         .populate('clientId', 'companyName')
+        .populate('offerId', 'offeredCTCINR joiningDate status preJoiningMilestones candidateResponseNote')
+        .populate({
+          path: 'applicationId',
+          select: 'status jobId branchId',
+          populate: { path: 'jobId', select: 'title location' },
+        })
         .sort({ createdAt: -1 })
         .lean();
       res.json({ success: true, message: 'Placements fetched', data: placements });
@@ -364,7 +539,7 @@ placementsRouter.get(
 placementsRouter.patch(
   '/:id/confirm-joining',
   authenticate,
-  authorizeRoles('candidate', ...INTERNAL_ROLES, 'super_admin'),
+  authorizeRoles('candidate', 'company_owner', 'employer_hr', ...INTERNAL_ROLES, 'super_admin'),
   async (req: AuthenticatedRequest & RequestWithId, res, next) => {
     try {
       const placement = await PlacementModel.findById(req.params.id);
@@ -375,6 +550,26 @@ placementsRouter.patch(
       if (req.user!.role === 'candidate' && placement.candidateId.toString() !== req.user!.id) {
         res.status(403).json({ success: false, message: 'Forbidden' });
         return;
+      }
+      if (
+        ['company_owner', 'employer_hr', 'recruitment_manager', 'hr_head', 'hr_operations_manager'].includes(req.user!.role) &&
+        req.user!.companyId
+      ) {
+        if (placement.companyId?.toString() !== req.user!.companyId) {
+          res.status(403).json({ success: false, message: 'Forbidden: company scope mismatch' });
+          return;
+        }
+        const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user!);
+        if (authorizedBranches !== null && placement.applicationId) {
+          const app = await ApplicationModel.findById(placement.applicationId).select('branchId').lean();
+          if (!app?.branchId || !authorizedBranches.includes(app.branchId.toString())) {
+            res.status(403).json({
+              success: false,
+              message: 'Forbidden: placement belongs to an unassigned branch',
+            });
+            return;
+          }
+        }
       }
 
       placement.joiningConfirmedByCandidate = true;
@@ -516,6 +711,23 @@ placementsRouter.patch(
       if (!placement) {
         res.status(404).json({ success: false, message: 'Placement not found' });
         return;
+      }
+      if (req.user!.companyId && req.user!.role !== 'super_admin') {
+        if (placement.companyId?.toString() !== req.user!.companyId) {
+          res.status(403).json({ success: false, message: 'Forbidden: company scope mismatch' });
+          return;
+        }
+        const authorizedBranches = await getAuthorizedCompanyBranchIds(req.user!);
+        if (authorizedBranches !== null && placement.applicationId) {
+          const app = await ApplicationModel.findById(placement.applicationId).select('branchId').lean();
+          if (!app?.branchId || !authorizedBranches.includes(app.branchId.toString())) {
+            res.status(403).json({
+              success: false,
+              message: 'Forbidden: placement belongs to an unassigned branch',
+            });
+            return;
+          }
+        }
       }
 
       // Enforce Placement Closure Rule: requires both joining confirmation AND employer verification evidence

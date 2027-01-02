@@ -57,6 +57,8 @@ export default function EmployerRegisterPage() {
   const [logoUrl, setLogoUrl] = useState('');
   const [registrationNumber, setRegistrationNumber] = useState('');
   const [gstNumber, setGstNumber] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [aadhaarNumber, setAadhaarNumber] = useState('');
   const [companyType, setCompanyType] = useState('Private Limited');
   const [industry, setIndustry] = useState('IT & Software');
   const [website, setWebsite] = useState('');
@@ -134,8 +136,28 @@ export default function EmployerRegisterPage() {
         setError('Official Company Email is required.');
         return false;
       }
-      if (!companyContactNumber.trim()) {
-        setError('Company Contact Number is required.');
+      if (!companyContactNumber.trim() || !/^[6-9]\d{9}$/.test(companyContactNumber.trim())) {
+        setError('Company Contact Number must be a valid 10-digit Indian mobile starting with 6–9.');
+        return false;
+      }
+      const cleanCin = registrationNumber.trim().toUpperCase();
+      if (!/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(cleanCin)) {
+        setError('CIN is required and must be exactly 21 characters (e.g. U12345TN2020PTC123456).');
+        return false;
+      }
+      const cleanGst = gstNumber.trim().toUpperCase();
+      if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(cleanGst)) {
+        setError('GSTIN is required and must be exactly 15 characters (e.g. 33ABCDE1234F1Z5).');
+        return false;
+      }
+      const cleanPan = panNumber.trim().toUpperCase();
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+        setError('PAN Number is required and must be exactly 10 characters (e.g. ABCDE1234F).');
+        return false;
+      }
+      const cleanAadhaar = aadhaarNumber.replace(/\D/g, '');
+      if (!/^\d{12}$/.test(cleanAadhaar)) {
+        setError('Aadhaar Number is required and must be exactly 12 digits (e.g. 234567890123).');
         return false;
       }
     }
@@ -189,8 +211,10 @@ export default function EmployerRegisterPage() {
         role: 'company_owner',
         companyName,
         logoUrl: logoUrl || undefined,
-        registrationNumber,
-        gstNumber,
+        registrationNumber: registrationNumber.trim().toUpperCase(),
+        gstNumber: gstNumber.trim().toUpperCase(),
+        panNumber: panNumber.trim().toUpperCase(),
+        aadhaarNumber: aadhaarNumber.replace(/\D/g, ''),
         companyType,
         industry,
         website,
@@ -435,12 +459,49 @@ export default function EmployerRegisterPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold">Company Registration Number</label>
-                  <input value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} placeholder="CIN / LLPIN" className={inputCls} />
+                  <label className="block text-xs font-semibold">CIN Number *</label>
+                  <input
+                    required
+                    maxLength={21}
+                    value={registrationNumber}
+                    onChange={(e) => setRegistrationNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 21))}
+                    placeholder="e.g. U12345TN2020PTC123456"
+                    className={inputCls}
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold">GST Number</label>
-                  <input value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} placeholder="22AAAAA0000A1Z5" className={inputCls} />
+                  <label className="block text-xs font-semibold">GSTIN Number *</label>
+                  <input
+                    required
+                    maxLength={15}
+                    value={gstNumber}
+                    onChange={(e) => setGstNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 15))}
+                    placeholder="e.g. 33ABCDE1234F1Z5"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">PAN Number *</label>
+                  <input
+                    required
+                    maxLength={10}
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10))}
+                    placeholder="e.g. ABCDE1234F"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Aadhaar Number *</label>
+                  <input
+                    required
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={aadhaarNumber}
+                    onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                    placeholder="e.g. 234567890123"
+                    className={inputCls}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold">Company Type</label>

@@ -76,6 +76,7 @@ jobsRouter.get('/', async (req, res, next) => {
   try {
     const {
       q,
+      jobId,
       companyId,
       location,
       state,
@@ -98,12 +99,18 @@ jobsRouter.get('/', async (req, res, next) => {
     } = req.query;
 
     const filter: Record<string, unknown> = { status: 'published', isDeleted: false };
+    if (jobId && /^[0-9a-fA-F]{24}$/.test(String(jobId))) {
+      filter._id = String(jobId);
+    }
     if (companyId && /^[0-9a-fA-F]{24}$/.test(String(companyId))) {
       filter.companyId = String(companyId);
     }
     if (q) {
-      const rx = { $regex: String(q), $options: 'i' };
-      filter.$or = [{ title: rx }, { skills: rx }, { category: rx }];
+      const cleanedQ = String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (cleanedQ) {
+        const rx = { $regex: cleanedQ, $options: 'i' };
+        filter.$or = [{ title: rx }, { skills: rx }, { category: rx }];
+      }
     }
     if (location) filter.location = { $regex: String(location), $options: 'i' };
     if (state) filter['locationDetails.state'] = { $regex: String(state), $options: 'i' };
@@ -373,9 +380,9 @@ jobsRouter.post(
         return;
       }
 
+      const todayDay = toIstDayKey(new Date());
       if (parsed.applicationDeadline) {
         const deadlineDay = toIstDayKey(parsed.applicationDeadline);
-        const postDay = toIstDayKey(new Date());
         if (!deadlineDay) {
           res.status(400).json({
             success: false,
@@ -383,10 +390,35 @@ jobsRouter.post(
           });
           return;
         }
-        if (postDay && deadlineDay <= postDay) {
+        if (todayDay && deadlineDay <= todayDay) {
           res.status(400).json({
             success: false,
-            message: 'Application deadline (Job End Date) must be later than the job post date.',
+            message: 'Application deadline (Job End Date) must be later than today.',
+          });
+          return;
+        }
+      }
+      if (parsed.expectedJoiningDate) {
+        const joiningDay = toIstDayKey(parsed.expectedJoiningDate);
+        if (!joiningDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid expected joining date.',
+          });
+          return;
+        }
+        if (todayDay && joiningDay < todayDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Expected joining date cannot be in the past.',
+          });
+          return;
+        }
+        const deadlineDay = parsed.applicationDeadline ? toIstDayKey(parsed.applicationDeadline) : null;
+        if (deadlineDay && joiningDay < deadlineDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Expected joining date cannot be earlier than the application deadline.',
           });
           return;
         }
@@ -638,9 +670,11 @@ jobsRouter.put(
         });
         return;
       }
+      const todayDay = toIstDayKey(new Date());
+      const effectiveDeadline = parsed.applicationDeadline ?? job.applicationDeadline;
+      const effectiveJoining = parsed.expectedJoiningDate ?? job.expectedJoiningDate;
       if (parsed.applicationDeadline) {
         const deadlineDay = toIstDayKey(parsed.applicationDeadline);
-        const postDay = toIstDayKey(job.createdAt ?? new Date());
         if (!deadlineDay) {
           res.status(400).json({
             success: false,
@@ -648,13 +682,61 @@ jobsRouter.put(
           });
           return;
         }
-        if (postDay && deadlineDay <= postDay) {
+        if (todayDay && deadlineDay <= todayDay) {
           res.status(400).json({
             success: false,
-            message: 'Application deadline (Job End Date) must be later than the job post date.',
+            message: 'Application deadline (Job End Date) must be later than today.',
           });
           return;
         }
+      }
+      if (parsed.expectedJoiningDate) {
+        const joiningDay = toIstDayKey(parsed.expectedJoiningDate);
+        if (!joiningDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid expected joining date.',
+          });
+          return;
+        }
+        if (todayDay && joiningDay < todayDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Expected joining date cannot be in the past.',
+          });
+          return;
+        }
+      }
+      if (effectiveDeadline && effectiveJoining) {
+        const dDay = toIstDayKey(effectiveDeadline);
+        const jDay = toIstDayKey(effectiveJoining);
+        if (dDay && jDay && jDay < dDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Expected joining date cannot be earlier than the application deadline.',
+          });
+          return;
+        }
+      }
+      // Enforce quota when transitioning from draft to non-draft without an existing reserved credit
+      if (
+        job.status === 'draft' &&
+        parsed.status &&
+        parsed.status !== 'draft' &&
+        !job.subscriptionId
+      ) {
+        const consumedSub = await consumeJobQuotaAtomically(job.companyId, job._id);
+        if (!consumedSub) {
+          res.status(402).json({
+            success: false,
+            code: 'QUOTA_EXHAUSTED',
+            message:
+              'Your job posting credits are exhausted. Please upgrade your plan to publish or submit this job.',
+          });
+          return;
+        }
+        job.subscriptionId = consumedSub._id;
+        job.postingPaymentId = consumedSub.paymentId;
       }
       Object.assign(job, parsed);
       await job.save();
@@ -700,6 +782,41 @@ jobsRouter.patch(
         return;
       }
       assertValidTransition(JOB_TRANSITIONS, job.status, 'pending_approval', 'job');
+      const todayDay = toIstDayKey(new Date());
+      if (job.applicationDeadline) {
+        const dDay = toIstDayKey(job.applicationDeadline);
+        if (dDay && todayDay && dDay <= todayDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Cannot submit job: application deadline has already passed or is today. Please update it first.',
+          });
+          return;
+        }
+      }
+      if (job.expectedJoiningDate) {
+        const jDay = toIstDayKey(job.expectedJoiningDate);
+        if (jDay && todayDay && jDay < todayDay) {
+          res.status(400).json({
+            success: false,
+            message: 'Cannot submit job: expected joining date is in the past. Please update it first.',
+          });
+          return;
+        }
+      }
+      if (job.status === 'draft' && !job.subscriptionId) {
+        const consumedSub = await consumeJobQuotaAtomically(job.companyId, job._id);
+        if (!consumedSub) {
+          res.status(402).json({
+            success: false,
+            code: 'QUOTA_EXHAUSTED',
+            message:
+              'Your job posting credits are exhausted. Please upgrade your plan to submit this job.',
+          });
+          return;
+        }
+        job.subscriptionId = consumedSub._id;
+        job.postingPaymentId = consumedSub.paymentId;
+      }
       const beforeStatus = job.status;
       job.status = 'pending_approval';
       job.statusHistory.push({
@@ -985,11 +1102,12 @@ jobsRouter.patch(
       if (
         ['admin', 'super_admin'].includes(req.user!.role) &&
         job.classification === 'hot' &&
-        ['approve', 'publish'].includes(parsed.action)
+        ['approve', 'publish'].includes(parsed.action) &&
+        !['closed', 'expired', 'paused'].includes(job.status)
       ) {
         res.status(403).json({
           success: false,
-          message: 'Admins cannot approve or publish Hot Jobs. Only the assigned HR Manager can approve them.',
+          message: 'Admins cannot approve or publish new Hot Jobs. Only the assigned HR Manager can approve them.',
         });
         return;
       }
@@ -1035,6 +1153,27 @@ jobsRouter.patch(
       const targetStatus = targetStatusMap[parsed.action];
 
       if (targetStatus === 'published') {
+        const todayDay = toIstDayKey(new Date());
+        if (job.applicationDeadline) {
+          const dDay = toIstDayKey(job.applicationDeadline);
+          if (dDay && todayDay && dDay <= todayDay) {
+            res.status(400).json({
+              success: false,
+              message: 'Cannot publish job: application deadline is in the past or today. Please update it first.',
+            });
+            return;
+          }
+        }
+        if (job.expectedJoiningDate) {
+          const jDay = toIstDayKey(job.expectedJoiningDate);
+          if (jDay && todayDay && jDay < todayDay) {
+            res.status(400).json({
+              success: false,
+              message: 'Cannot publish job: expected joining date is in the past. Please update it first.',
+            });
+            return;
+          }
+        }
         const company = await CompanyModel.findById(job.companyId).lean();
         if (!company || company.verificationStatus !== 'approved') {
           res.status(403).json({
@@ -1049,6 +1188,20 @@ jobsRouter.patch(
             message: 'Hot Job payment must be completed before publishing',
           });
           return;
+        }
+        if (!job.subscriptionId && job.status === 'draft') {
+          const consumedSub = await consumeJobQuotaAtomically(job.companyId, job._id);
+          if (!consumedSub) {
+            res.status(402).json({
+              success: false,
+              code: 'QUOTA_EXHAUSTED',
+              message:
+                'Your job posting credits are exhausted. Please upgrade your plan to publish this job.',
+            });
+            return;
+          }
+          job.subscriptionId = consumedSub._id;
+          job.postingPaymentId = consumedSub.paymentId;
         }
       }
 

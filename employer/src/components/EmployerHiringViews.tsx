@@ -14,6 +14,8 @@ export function JobPostingsView({
 }) {
   const [jobs, setJobs] = useState<any[]>([]);
   const [branches, setBranches] = useState<any[]>([]);
+  const [quota, setQuota] = useState<{ totalQuota: number; usedQuota: number; remainingQuota: number; hasJobPostingPlan: boolean } | null>(null);
+  const [approvalFilter, setApprovalFilter] = useState<'all' | 'pending_approval' | 'approved_published' | 'rejected'>('all');
   const [form, setForm] = useState({
     title: '',
     category: 'Engineering',
@@ -38,19 +40,27 @@ export function JobPostingsView({
   const [selectedJob, setSelectedJob] = useState<any>(null);
 
   const load = () => {
-    Promise.all([
+    Promise.allSettled([
       employerApi.get('/jobs/company'),
       employerApi.get('/companies/branches'),
-    ])
-      .then(([jRes, bRes]) => {
-        setJobs(jRes.data?.data ?? []);
-        const branchList = bRes.data?.data ?? [];
+      employerApi.get('/jobs/company/quota'),
+    ]).then(([jRes, bRes, qRes]) => {
+      if (jRes.status === 'fulfilled') {
+        setJobs(jRes.value.data?.data ?? []);
+      } else {
+        setError((jRes.reason as any)?.response?.data?.message || 'Failed to load company jobs.');
+      }
+      if (bRes.status === 'fulfilled') {
+        const branchList = bRes.value.data?.data ?? [];
         setBranches(branchList);
         if (branchList.length > 0) {
           setForm((prev) => (prev.branchId ? prev : { ...prev, branchId: branchList[0]._id }));
         }
-      })
-      .catch((err) => setError(err?.response?.data?.message || 'Failed to load company jobs.'));
+      }
+      if (qRes.status === 'fulfilled' && qRes.value.data?.data) {
+        setQuota(qRes.value.data.data);
+      }
+    });
   };
 
   useEffect(() => {
@@ -182,25 +192,40 @@ export function JobPostingsView({
   const handleDecision = async (
     jobId: string,
     action: 'submit' | 'approve' | 'publish' | 'reject' | 'pause' | 'close',
-    approveOnly = false
+    approveOnly = false,
+    reasonOverride?: string
   ) => {
     const reason =
-      action === 'reject'
-        ? window.prompt('Rejection remarks (required):') || 'Changes requested'
-        : ['approve', 'publish'].includes(action)
-          ? window.prompt('Approval remarks (optional):') || undefined
-          : undefined;
+      reasonOverride ??
+      (action === 'reject'
+        ? 'Changes requested'
+        : undefined);
     try {
       await employerApi.patch(`/jobs/${jobId}/decision`, { action, reason, approveOnly });
-      setFeedback(`Vacancy updated (${action}${approveOnly ? ' only' : ''}).`);
+      const labelMap: Record<string, string> = {
+        publish: 'published / reopened',
+        close: 'closed',
+        pause: 'paused',
+        approve: approveOnly ? 'approved' : 'approved & published',
+        reject: 'rejected',
+      };
+      setFeedback(`Vacancy ${labelMap[action] || action}.`);
       load();
     } catch (err: any) {
       setError(err?.response?.data?.message || `Failed to ${action} vacancy.`);
     }
   };
 
+  const approvalScopedJobs = jobs.filter((j) =>
+    ['pending_approval', 'approved', 'published', 'rejected'].includes(j.status)
+  );
   const visibleJobs = approvalsOnly
-    ? jobs.filter((j) => ['pending_approval', 'approved', 'rejected'].includes(j.status))
+    ? approvalScopedJobs.filter((j) => {
+        if (approvalFilter === 'pending_approval') return j.status === 'pending_approval';
+        if (approvalFilter === 'approved_published') return ['approved', 'published'].includes(j.status);
+        if (approvalFilter === 'rejected') return j.status === 'rejected';
+        return true;
+      })
     : jobs;
 
   return (
@@ -212,20 +237,72 @@ export function JobPostingsView({
           </h1>
           <p className="mt-1 text-sm text-[#5C6460]">
             {approvalsOnly
-              ? 'Review HR-submitted vacancies, add remarks, approve, reject, or publish.'
+              ? 'Review HR-submitted vacancies, track approved & published openings, and view remarks.'
               : 'Create branch-linked vacancies, submit for HR Manager approval, and publish approved openings.'}
           </p>
         </div>
         {!approvalsOnly && (
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="rounded-xl bg-[#2C4364] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F3048]"
-          >
-            + Add Job
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {quota && quota.totalQuota > 0 && (
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${
+                  quota.remainingQuota <= 0
+                    ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {quota.usedQuota} / {quota.totalQuota} Job Credits Used
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="rounded-xl bg-[#2C4364] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F3048]"
+            >
+              + Add Job
+            </button>
+          </div>
         )}
       </div>
+      {approvalsOnly && (
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: 'all', label: `All (${approvalScopedJobs.length})` },
+            {
+              key: 'pending_approval',
+              label: `Pending (${approvalScopedJobs.filter((j) => j.status === 'pending_approval').length})`,
+            },
+            {
+              key: 'approved_published',
+              label: `Approved / Published (${approvalScopedJobs.filter((j) => ['approved', 'published'].includes(j.status)).length})`,
+            },
+            {
+              key: 'rejected',
+              label: `Rejected (${approvalScopedJobs.filter((j) => j.status === 'rejected').length})`,
+            },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setApprovalFilter(tab.key as any)}
+              className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                approvalFilter === tab.key
+                  ? 'border-[#2C4364] bg-[#2C4364] text-white'
+                  : 'border-[#E2E6E3] bg-white text-[#5C6460] hover:border-[#2C4364]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {!approvalsOnly && quota && quota.totalQuota > 0 && quota.remainingQuota <= 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+          <span>
+            You have used all {quota.totalQuota} job posting credits on your current plan. New jobs can still be saved as drafts, or upgrade your plan to publish more openings.
+          </span>
+        </div>
+      )}
       {error && <div className="w-fit max-w-full break-words rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 sm:max-w-lg">{error}</div>}
       {feedback && <div className="w-fit max-w-full break-words rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] px-3.5 py-2.5 text-xs text-[#1F3048] sm:max-w-lg">{feedback}</div>}
 
@@ -337,8 +414,17 @@ export function JobPostingsView({
                   </button>
                 )}
                 {canApprove && ['published', 'paused', 'approved'].includes(j.status) && (
-                  <button onClick={() => handleDecision(j._id, 'close')} className="rounded-lg border border-[#E2E6E3] px-3 py-1">
+                  <button type="button" onClick={() => handleDecision(j._id, 'close')} className="rounded-lg border border-[#E2E6E3] px-3 py-1 hover:border-red-300 hover:text-red-700">
                     Close
+                  </button>
+                )}
+                {canApprove && j.status === 'closed' && (
+                  <button
+                    type="button"
+                    onClick={() => handleDecision(j._id, 'publish', false, 'Job reopened by employer')}
+                    className="rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Reopen Job
                   </button>
                 )}
               </div>
@@ -476,6 +562,36 @@ export function ApplicationsView() {
     }
   };
 
+  const isInvalidErrorBlob = async (blob: Blob): Promise<string | null> => {
+    if (!blob || blob.size === 0) {
+      return 'Resume file is empty. Please ask the candidate to re-upload their resume.';
+    }
+    const lowerType = (blob.type || '').toLowerCase();
+    if (lowerType.includes('application/json')) {
+      return (
+        (await readBlobError(blob)) ||
+        'Resume file is currently unavailable. Ask the candidate to re-upload their resume.'
+      );
+    }
+    if (lowerType.includes('text/html')) {
+      return 'Resume file could not be retrieved from storage. Ask the candidate to re-upload their resume.';
+    }
+    try {
+      const head = await blob.slice(0, 64).text();
+      if (head.trimStart().startsWith('{') && head.includes('"success":false')) {
+        const fullText = await blob.text();
+        const parsed = JSON.parse(fullText);
+        return parsed?.message || 'Resume file is currently unavailable.';
+      }
+      if (/^<!doctype\s+html/i.test(head.trimStart()) || /^<html/i.test(head.trimStart())) {
+        return 'Resume file could not be retrieved from storage. Ask the candidate to re-upload their resume.';
+      }
+    } catch {
+      // Binary file, safe to proceed
+    }
+    return null;
+  };
+
   const downloadResume = async (rawUrl: string, fileName = 'resume.pdf') => {
     const cleanUrl = String(rawUrl || '').trim();
     if (!cleanUrl) {
@@ -484,32 +600,60 @@ export function ApplicationsView() {
     }
     setError('');
     if (isExternalOrInlineUrl(cleanUrl)) {
-      const a = document.createElement('a');
-      a.href = cleanUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      return;
+      try {
+        const res = await fetch(cleanUrl);
+        if (!res.ok) {
+          throw new Error('Failed to fetch resume file.');
+        }
+        const blob = await res.blob();
+        const blobErr = await isInvalidErrorBlob(blob);
+        if (blobErr) {
+          setError(blobErr);
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        return;
+      } catch {
+        const a = document.createElement('a');
+        a.href = cleanUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
     }
     try {
       const res = await employerApi.get(toApiPath(cleanUrl), { responseType: 'blob' });
       const blob = res.data as Blob;
-      if (blob.type.includes('application/json')) {
-        const msg = await readBlobError(blob);
-        setError(msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.');
+      const blobErr = await isInvalidErrorBlob(blob);
+      if (blobErr) {
+        setError(blobErr);
         return;
       }
-      const blobUrl = URL.createObjectURL(blob);
+      const finalBlob =
+        !blob.type || blob.type === 'application/octet-stream'
+          ? fileName.toLowerCase().endsWith('.pdf')
+            ? new Blob([blob], { type: 'application/pdf' })
+            : blob
+          : blob;
+      const blobUrl = URL.createObjectURL(finalBlob);
       const a = document.createElement('a');
       a.href = blobUrl;
       a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
     } catch (err: any) {
       let msg = err?.response?.data?.message || '';
       if (!msg && err?.response?.data instanceof Blob) {
@@ -581,15 +725,20 @@ export function ApplicationsView() {
         try {
           const res = await employerApi.get(toApiPath(inlineUrl), { responseType: 'blob' });
           const blob = res.data as Blob;
-          if (blob.type.includes('application/json')) {
-            const msg = await readBlobError(blob);
-            setResumePreviewError(
-              msg || 'Resume file is currently unavailable. Ask the candidate to re-upload their resume.'
-            );
+          const blobErr = await isInvalidErrorBlob(blob);
+          if (blobErr) {
+            setResumePreviewError(blobErr);
           } else {
-            const objUrl = URL.createObjectURL(blob);
+            const finalType =
+              blob.type && blob.type !== 'application/octet-stream'
+                ? blob.type
+                : /\.(png|jpe?g|webp|gif)$/i.test(fileName)
+                  ? 'image/*'
+                  : 'application/pdf';
+            const finalBlob = blob.type === finalType ? blob : new Blob([blob], { type: finalType });
+            const objUrl = URL.createObjectURL(finalBlob);
             setResumeBlobUrl(objUrl);
-            setResumeBlobType(blob.type || (/\.(png|jpe?g|webp|gif)$/i.test(fileName) ? 'image/*' : 'application/pdf'));
+            setResumeBlobType(finalType);
           }
         } catch (err: any) {
           let msg = err?.response?.data?.message || '';
@@ -746,8 +895,8 @@ export function ApplicationsView() {
     }
   };
 
-  const renderActionButtons = (a: any) => (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
+  const renderActionButtons = (a: any, mobileLayout = false) => (
+    <div className={mobileLayout ? 'grid grid-cols-2 gap-2.5 pt-1 text-xs' : 'flex flex-wrap items-center gap-2 text-xs'}>
       <button
         type="button"
         disabled={loadingActionId === `${a._id}:profile`}
@@ -871,7 +1020,7 @@ export function ApplicationsView() {
                       )}
                     </div>
                   )}
-                  {renderActionButtons(a)}
+                  {renderActionButtons(a, true)}
                 </div>
               ))}
             </div>
@@ -1280,27 +1429,162 @@ export function InterviewsOutcomesView() {
   const [interviews, setInterviews] = useState<any[]>([]);
   const [offers, setOffers] = useState<any[]>([]);
   const [placements, setPlacements] = useState<any[]>([]);
+  const [applications, setApplications] = useState<any[]>([]);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editingJob, setEditingJob] = useState<any>(null);
-  const [selectedJob, setSelectedJob] = useState<any>(null);
+  const [outcomeTarget, setOutcomeTarget] = useState<any>(null);
+  const [outcomeChoice, setOutcomeChoice] = useState<'proceed' | 'hold' | 'reject'>('proceed');
+  const [outcomeRating, setOutcomeRating] = useState(4);
+  const [outcomeNotes, setOutcomeNotes] = useState('');
+  const [savingOutcome, setSavingOutcome] = useState(false);
+
+  // Offer state
+  const [showOfferModal, setShowOfferModal] = useState(false);
+  const [editingOffer, setEditingOffer] = useState<any>(null);
+  const [detailOffer, setDetailOffer] = useState<any>(null);
+  const [offerStatusTarget, setOfferStatusTarget] = useState<{ offer: any; nextStatus: 'accepted' | 'declined' | 'withdrawn' } | null>(null);
+  const [offerStatusNote, setOfferStatusNote] = useState('');
+  const [offerForm, setOfferForm] = useState({
+    applicationId: '',
+    offeredCTCINR: 600000,
+    joiningDate: '',
+    milestonesText: 'Document Verification, Joining Confirmation',
+  });
+  const [savingOffer, setSavingOffer] = useState(false);
+
+  // Placement state
+  const [detailPlacement, setDetailPlacement] = useState<any>(null);
+  const [verifyTarget, setVerifyTarget] = useState<any>(null);
+  const [verifyEvidence, setVerifyEvidence] = useState('');
+  const [savingPlacement, setSavingPlacement] = useState(false);
+
+  const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
   const load = () => {
     Promise.allSettled([
-      employerApi.get('/interviews/company'),
+      employerApi.get('/interviews/company').catch(() => employerApi.get('/interviews/internal')),
       employerApi.get('/offers/company'),
       employerApi.get('/placements'),
-    ]).then(([i, o, p]) => {
+      employerApi.get('/applications/company'),
+    ]).then(([i, o, p, a]) => {
       if (i.status === 'fulfilled') setInterviews(i.value.data?.data ?? []);
       if (o.status === 'fulfilled') setOffers(o.value.data?.data ?? []);
       if (p.status === 'fulfilled') setPlacements(p.value.data?.data ?? []);
+      if (a.status === 'fulfilled') setApplications(a.value.data?.data ?? []);
     });
   };
 
   useEffect(() => {
     load();
   }, []);
+
+  const activeOfferAppIds = new Set(
+    offers
+      .filter((o) => ['released', 'accepted'].includes(o.status))
+      .map((o) => String(o.applicationId?._id || o.applicationId || ''))
+      .filter(Boolean)
+  );
+  const eligibleAppsForOffer = applications.filter(
+    (a) =>
+      ['selected', 'interview_completed', 'interview_scheduled', 'shortlisted'].includes(a.status) &&
+      !activeOfferAppIds.has(String(a._id))
+  );
+
+  const openIssueOfferModal = (preselectedAppId = '') => {
+    setError('');
+    setEditingOffer(null);
+    const defaultJoin = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    setOfferForm({
+      applicationId: preselectedAppId || eligibleAppsForOffer[0]?._id || '',
+      offeredCTCINR: 600000,
+      joiningDate: defaultJoin,
+      milestonesText: 'Document Verification, Joining Confirmation',
+    });
+    setShowOfferModal(true);
+  };
+
+  const openEditOfferModal = (offer: any) => {
+    setError('');
+    setEditingOffer(offer);
+    setOfferForm({
+      applicationId: String(offer.applicationId?._id || offer.applicationId || ''),
+      offeredCTCINR: Number(offer.offeredCTCINR || 600000),
+      joiningDate: offer.joiningDate ? String(offer.joiningDate).slice(0, 10) : todayIst,
+      milestonesText: (offer.preJoiningMilestones ?? ['Document Verification', 'Joining Confirmation']).join(', '),
+    });
+    setShowOfferModal(true);
+  };
+
+  const submitOfferForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const ctc = Number(offerForm.offeredCTCINR);
+    if (!Number.isFinite(ctc) || ctc <= 0) {
+      setError('Offered CTC must be a positive amount in INR.');
+      return;
+    }
+    if (!offerForm.joiningDate || offerForm.joiningDate < todayIst) {
+      setError('Joining date cannot be in the past.');
+      return;
+    }
+    const milestones = offerForm.milestonesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setSavingOffer(true);
+    try {
+      if (editingOffer) {
+        await employerApi.patch(`/offers/${editingOffer._id}`, {
+          offeredCTCINR: ctc,
+          joiningDate: offerForm.joiningDate,
+          preJoiningMilestones: milestones.length > 0 ? milestones : ['Document Verification', 'Joining Confirmation'],
+        });
+        setFeedback('Offer details updated.');
+      } else {
+        if (!offerForm.applicationId) {
+          setError('Please select a candidate application.');
+          setSavingOffer(false);
+          return;
+        }
+        await employerApi.post('/offers', {
+          applicationId: offerForm.applicationId,
+          offeredCTCINR: ctc,
+          joiningDate: offerForm.joiningDate,
+          preJoiningMilestones: milestones.length > 0 ? milestones : ['Document Verification', 'Joining Confirmation'],
+        });
+        setFeedback('Offer released and placement record created.');
+      }
+      setShowOfferModal(false);
+      setEditingOffer(null);
+      load();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to save offer.');
+    } finally {
+      setSavingOffer(false);
+    }
+  };
+
+  const submitOfferStatusChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!offerStatusTarget) return;
+    setError('');
+    setSavingOffer(true);
+    try {
+      await employerApi.patch(`/offers/${offerStatusTarget.offer._id}/status`, {
+        status: offerStatusTarget.nextStatus,
+        note: offerStatusNote.trim() || undefined,
+      });
+      setFeedback(`Offer marked ${offerStatusTarget.nextStatus}.`);
+      setOfferStatusTarget(null);
+      setOfferStatusNote('');
+      load();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to update offer status.');
+    } finally {
+      setSavingOffer(false);
+    }
+  };
 
   const updateInterview = async (id: string, status: 'completed' | 'rescheduled' | 'cancelled') => {
     setError('');
@@ -1325,108 +1609,768 @@ export function InterviewsOutcomesView() {
     }
   };
 
-  const verifyJoining = async (placementId: string) => {
-    const evidence = window.prompt('Enter joining verification evidence / HR confirmation:');
-    if (!evidence) return;
+  const submitOutcome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!outcomeTarget) return;
+    setError('');
+    setSavingOutcome(true);
     try {
-      await employerApi.patch(`/placements/${placementId}/verify-joining`, { evidence });
-      setFeedback('Joining verified.');
+      const outcomeStatus =
+        outcomeChoice === 'proceed'
+          ? 'selected'
+          : outcomeChoice === 'reject'
+            ? 'rejected'
+            : 'on_hold';
+      await employerApi.post(`/interviews/${outcomeTarget._id}/feedback`, {
+        rating: outcomeRating,
+        recommendation: outcomeChoice,
+        notes: outcomeNotes.trim() || `Marked as ${outcomeChoice === 'proceed' ? 'Success (Selected)' : outcomeChoice === 'reject' ? 'Failure (Rejected)' : 'On Hold'}`,
+        outcomeStatus,
+      });
+      setFeedback(
+        `Interview outcome recorded: ${outcomeChoice === 'proceed' ? 'Success (Selected)' : outcomeChoice === 'reject' ? 'Failure (Rejected)' : 'On Hold'}.`
+      );
+      setOutcomeTarget(null);
+      setOutcomeNotes('');
+      load();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to record interview outcome.');
+    } finally {
+      setSavingOutcome(false);
+    }
+  };
+
+  const confirmJoining = async (placementId: string) => {
+    setError('');
+    setSavingPlacement(true);
+    try {
+      await employerApi.patch(`/placements/${placementId}/confirm-joining`);
+      setFeedback('Candidate joining confirmation recorded.');
+      load();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to record candidate joining confirmation.');
+    } finally {
+      setSavingPlacement(false);
+    }
+  };
+
+  const submitVerifyJoining = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyTarget) return;
+    const trimmed = verifyEvidence.trim();
+    if (trimmed.length < 3) {
+      setError('Please enter joining verification evidence (at least 3 characters).');
+      return;
+    }
+    setError('');
+    setSavingPlacement(true);
+    try {
+      await employerApi.patch(`/placements/${verifyTarget._id}/verify-joining`, { evidence: trimmed });
+      setFeedback('Employer joining verification recorded.');
+      setVerifyTarget(null);
+      setVerifyEvidence('');
       load();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to verify joining.');
+    } finally {
+      setSavingPlacement(false);
     }
   };
 
   const closePlacement = async (placementId: string) => {
+    setError('');
+    setSavingPlacement(true);
     try {
       await employerApi.patch(`/placements/${placementId}/close`);
-      setFeedback('Placement closed.');
+      setFeedback('Placement closed successfully.');
       load();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Placement closure blocked until candidate & employer verification are complete.');
+    } finally {
+      setSavingPlacement(false);
     }
+  };
+
+  const outcomeBadge = (i: any) => {
+    const latest = Array.isArray(i.feedbacks) && i.feedbacks.length > 0
+      ? i.feedbacks[i.feedbacks.length - 1]
+      : null;
+    if (!latest) return null;
+    if (latest.recommendation === 'proceed') {
+      return (
+        <span className="inline-block rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+          Success • Selected ({latest.rating}/5)
+        </span>
+      );
+    }
+    if (latest.recommendation === 'reject') {
+      return (
+        <span className="inline-block rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+          Failure • Rejected ({latest.rating}/5)
+        </span>
+      );
+    }
+    return (
+      <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+        On Hold ({latest.rating}/5)
+      </span>
+    );
+  };
+
+  const offerStatusBadgeClass = (status: string) => {
+    if (status === 'accepted') return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+    if (status === 'declined' || status === 'withdrawn') return 'border-red-200 bg-red-50 text-red-700';
+    return 'border-blue-200 bg-blue-50 text-blue-700';
+  };
+
+  const placementStatusBadgeClass = (status: string) => {
+    if (status === 'closed') return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+    if (status === 'joined_verified') return 'border-blue-200 bg-blue-50 text-blue-700';
+    return 'border-amber-200 bg-amber-50 text-amber-800';
   };
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <h1 className="font-serif text-2xl font-bold">Interviews, Offers &amp; Placements</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-serif text-2xl font-bold">Interviews, Offers &amp; Placements</h1>
+          <p className="mt-1 text-xs text-[#5C6460]">
+            Track scheduled interviews, record outcomes, release and manage offers, and verify candidate placements through onboarding.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => openIssueOfferModal()}
+          className="rounded-xl bg-[#2C4364] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F3048]"
+        >
+          + Issue Offer
+        </button>
+      </div>
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
       {feedback && <div className="rounded-xl border border-[#2C4364]/30 bg-[#EAEFF5] p-3 text-xs text-[#1F3048]">{feedback}</div>}
       <div className="grid gap-6 lg:grid-cols-3">
+        {/* Interviews Column */}
         <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
           <h2 className="font-serif text-lg font-bold">Interviews ({interviews.length})</h2>
           <div className="mt-3 space-y-3 text-xs">
-            {interviews.map((i) => (
-              <div key={i._id} className="space-y-1.5 border-b border-[#E2E6E3] pb-2">
-                <p className="font-semibold">{i.candidateId?.fullName} ({i.jobId?.title || i.requirementId?.title})</p>
-                <p className="text-[#5C6460]">{formatDateTimeIST(i.scheduledAt)} • {i.status}</p>
-                {i.status === 'completed' || i.status === 'cancelled' ? (
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
-                      i.status === 'completed'
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {i.status}
-                  </span>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    <button onClick={() => remindInterview(i._id)} className="rounded border px-2 py-0.5">Remind</button>
-                    <button onClick={() => updateInterview(i._id, 'completed')} className="rounded border border-[#2C4364] px-2 py-0.5 text-[#2C4364]">Complete</button>
-                    <button onClick={() => updateInterview(i._id, 'rescheduled')} className="rounded border px-2 py-0.5">Reschedule</button>
-                    <button onClick={() => updateInterview(i._id, 'cancelled')} className="rounded border border-red-300 px-2 py-0.5 text-red-700">Cancel</button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
-          <h2 className="font-serif text-lg font-bold">Offers ({offers.length})</h2>
-          <p className="mt-0.5 text-[11px] text-[#5C6460]">
-            Job offers extended to candidates after selection.
-          </p>
-          <div className="mt-3 space-y-2 text-xs">
-            {offers.length === 0 ? (
+            {interviews.length === 0 ? (
               <p className="rounded-xl bg-[#F7F8F6] px-3 py-4 text-center text-[#5C6460]">
-                No offers extended yet. Offers appear here once issued to a selected candidate.
+                No interviews scheduled yet.
               </p>
             ) : (
-              offers.map((o) => (
-                <div key={o._id} className="border-b border-[#E2E6E3] pb-1.5">
-                  <p className="font-semibold">{formatINR(o.offeredCTCINR)}</p>
-                  <p className="text-[#5C6460]">Status: {o.status}</p>
-                </div>
-              ))
+              interviews.map((i) => {
+                const latestFeedback = Array.isArray(i.feedbacks) && i.feedbacks.length > 0
+                  ? i.feedbacks[i.feedbacks.length - 1]
+                  : null;
+                const appIdStr = String(i.applicationId?._id || i.applicationId || '');
+                const canQuickOffer =
+                  appIdStr &&
+                  latestFeedback?.recommendation === 'proceed' &&
+                  !activeOfferAppIds.has(appIdStr);
+                return (
+                  <div key={i._id} className="space-y-1.5 border-b border-[#E2E6E3] pb-3 last:border-0">
+                    <p className="font-semibold text-[#151515]">
+                      {i.candidateId?.fullName || 'Candidate'} ({i.jobId?.title || i.requirementId?.title || 'Role'})
+                    </p>
+                    <p className="text-[#5C6460]">
+                      {formatDateTimeIST(i.scheduledAt)} • <span className="capitalize">{i.status}</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {outcomeBadge(i)}
+                    </div>
+                    {(latestFeedback?.notes || i.feedback) && (
+                      <p className="rounded-lg bg-[#F7F8F6] px-2.5 py-1.5 text-[11px] text-[#5C6460]">
+                        {latestFeedback?.notes || i.feedback}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOutcomeTarget(i);
+                          setOutcomeChoice(latestFeedback?.recommendation || 'proceed');
+                          setOutcomeRating(latestFeedback?.rating || 4);
+                          setOutcomeNotes(latestFeedback?.notes || '');
+                        }}
+                        className="rounded border border-[#2C4364] bg-[#EAEFF5] px-2 py-0.5 font-semibold text-[#2C4364] hover:bg-[#dce5f0]"
+                      >
+                        {latestFeedback ? 'Update Outcome' : 'Record Outcome'}
+                      </button>
+                      {canQuickOffer && (
+                        <button
+                          type="button"
+                          onClick={() => openIssueOfferModal(appIdStr)}
+                          className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Issue Offer
+                        </button>
+                      )}
+                      {i.status !== 'completed' && i.status !== 'cancelled' && (
+                        <>
+                          <button type="button" onClick={() => remindInterview(i._id)} className="rounded border border-[#E2E6E3] px-2 py-0.5">Remind</button>
+                          <button type="button" onClick={() => updateInterview(i._id, 'completed')} className="rounded border border-emerald-300 px-2 py-0.5 text-emerald-700">Complete</button>
+                          <button type="button" onClick={() => updateInterview(i._id, 'rescheduled')} className="rounded border border-[#E2E6E3] px-2 py-0.5">Reschedule</button>
+                          <button type="button" onClick={() => updateInterview(i._id, 'cancelled')} className="rounded border border-red-300 px-2 py-0.5 text-red-700">Cancel</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
+
+        {/* Offers Column */}
+        <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif text-lg font-bold">Offers ({offers.length})</h2>
+            <button
+              type="button"
+              onClick={() => openIssueOfferModal()}
+              className="rounded-lg border border-[#2C4364] px-2.5 py-1 text-[11px] font-semibold text-[#2C4364] hover:bg-[#EAEFF5]"
+            >
+              + New
+            </button>
+          </div>
+          <p className="mt-0.5 text-[11px] text-[#5C6460]">
+            Job offers extended to candidates after selection.
+          </p>
+          <div className="mt-3 space-y-3 text-xs">
+            {offers.length === 0 ? (
+              <div className="rounded-xl bg-[#F7F8F6] px-3 py-4 text-center text-[#5C6460] space-y-2">
+                <p>No offers extended yet. Issue an offer to a selected candidate to begin onboarding.</p>
+                {eligibleAppsForOffer.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openIssueOfferModal()}
+                    className="rounded-lg bg-[#2C4364] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1F3048]"
+                  >
+                    Issue First Offer
+                  </button>
+                )}
+              </div>
+            ) : (
+              offers.map((o) => {
+                const candidateName = o.candidateId?.fullName || 'Candidate';
+                const jobTitle = o.applicationId?.jobId?.title || o.jobTitle || 'Role';
+                return (
+                  <div key={o._id} className="space-y-1.5 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/50 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#151515]">{candidateName}</p>
+                        <p className="truncate text-[11px] text-[#5C6460]">{jobTitle}</p>
+                      </div>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${offerStatusBadgeClass(o.status)}`}>
+                        {o.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#151515]">
+                      <strong>{formatINR(o.offeredCTCINR)}</strong> • Joining: {o.joiningDate ? String(o.joiningDate).slice(0, 10) : '—'}
+                    </p>
+                    {o.candidateResponseNote && (
+                      <p className="rounded bg-white px-2 py-1 text-[11px] text-[#5C6460]">
+                        Note: {o.candidateResponseNote}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setDetailOffer(o)}
+                        className="rounded border border-[#E2E6E3] bg-white px-2 py-0.5 font-medium text-[#151515] hover:border-[#2C4364]"
+                      >
+                        Details
+                      </button>
+                      {['released', 'accepted'].includes(o.status) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditOfferModal(o)}
+                          className="rounded border border-[#2C4364] bg-white px-2 py-0.5 font-medium text-[#2C4364] hover:bg-[#EAEFF5]"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {o.status === 'released' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfferStatusNote('');
+                              setOfferStatusTarget({ offer: o, nextStatus: 'accepted' });
+                            }}
+                            className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700"
+                          >
+                            Mark Accepted
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfferStatusNote('');
+                              setOfferStatusTarget({ offer: o, nextStatus: 'declined' });
+                            }}
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800"
+                          >
+                            Declined
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfferStatusNote('');
+                              setOfferStatusTarget({ offer: o, nextStatus: 'withdrawn' });
+                            }}
+                            className="rounded border border-red-300 bg-white px-2 py-0.5 font-medium text-red-700"
+                          >
+                            Withdraw
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Placements Column */}
         <div className="rounded-2xl border border-[#E2E6E3] bg-white p-5">
           <h2 className="font-serif text-lg font-bold">Placements ({placements.length})</h2>
           <p className="mt-0.5 text-[11px] text-[#5C6460]">
-            Confirmed hires and onboarding status for accepted offers.
+            Confirmed hires and dual-verified onboarding status.
           </p>
           <div className="mt-3 space-y-3 text-xs">
             {placements.length === 0 ? (
               <p className="rounded-xl bg-[#F7F8F6] px-3 py-4 text-center text-[#5C6460]">
-                No placements confirmed yet. Placements appear here once a candidate accepts an offer.
+                No placements tracked yet. A placement record is created automatically when an offer is released.
               </p>
             ) : (
-              placements.map((p) => (
-              <div key={p._id} className="space-y-1.5 border-b border-[#E2E6E3] pb-2">
-                <p className="font-semibold">{p.candidateId?.fullName || 'Candidate'}</p>
-                <p className="text-[#5C6460]">Status: {p.status}</p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button onClick={() => verifyJoining(p._id)} className="rounded border border-[#2C4364] px-2 py-0.5 text-[#2C4364]">Verify Joining</button>
-                  <button onClick={() => closePlacement(p._id)} className="rounded bg-[#2C4364] px-2 py-0.5 text-white">Close</button>
-                </div>
-              </div>
-              ))
+              placements.map((p) => {
+                const jobTitle = p.applicationId?.jobId?.title || p.clientId?.companyName || 'Role';
+                const canClose =
+                  p.status !== 'closed' &&
+                  Boolean(p.joiningConfirmedByCandidate) &&
+                  Boolean(p.employerVerificationEvidence) &&
+                  Boolean(p.employerVerifiedAt);
+                return (
+                  <div key={p._id} className="space-y-2 rounded-xl border border-[#E2E6E3] bg-[#F7F8F6]/50 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#151515]">{p.candidateId?.fullName || 'Candidate'}</p>
+                        <p className="truncate text-[11px] text-[#5C6460]">{jobTitle}</p>
+                      </div>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${placementStatusBadgeClass(p.status)}`}>
+                        {String(p.status || '').replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    {p.offerId?.offeredCTCINR ? (
+                      <p className="text-[11px] text-[#151515]">
+                        <strong>{formatINR(p.offerId.offeredCTCINR)}</strong>
+                        {p.offerId.joiningDate ? ` • Joining: ${String(p.offerId.joiningDate).slice(0, 10)}` : ''}
+                      </p>
+                    ) : null}
+                    <div className="space-y-1 text-[11px]">
+                      <p className={p.joiningConfirmedByCandidate ? 'text-emerald-700' : 'text-[#5C6460]'}>
+                        {p.joiningConfirmedByCandidate ? '✓' : '○'} Candidate Joining Confirmed
+                      </p>
+                      <p className={p.employerVerifiedAt ? 'text-emerald-700' : 'text-[#5C6460]'}>
+                        {p.employerVerifiedAt ? '✓' : '○'} Employer Verified
+                        {p.employerVerificationEvidence ? ` (${p.employerVerificationEvidence})` : ''}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDetailPlacement(p)}
+                        className="rounded border border-[#E2E6E3] bg-white px-2 py-0.5 font-medium text-[#151515] hover:border-[#2C4364]"
+                      >
+                        Details
+                      </button>
+                      {p.status !== 'closed' && !p.joiningConfirmedByCandidate && (
+                        <button
+                          type="button"
+                          disabled={savingPlacement}
+                          onClick={() => confirmJoining(p._id)}
+                          className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700"
+                        >
+                          Confirm Joining
+                        </button>
+                      )}
+                      {p.status !== 'closed' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVerifyEvidence(p.employerVerificationEvidence || '');
+                            setVerifyTarget(p);
+                          }}
+                          className="rounded border border-[#2C4364] bg-white px-2 py-0.5 font-medium text-[#2C4364] hover:bg-[#EAEFF5]"
+                        >
+                          {p.employerVerifiedAt ? 'Update Verification' : 'Verify Joining'}
+                        </button>
+                      )}
+                      {p.status !== 'closed' && (
+                        <button
+                          type="button"
+                          disabled={!canClose || savingPlacement}
+                          onClick={() => closePlacement(p._id)}
+                          title={canClose ? 'Close placement' : 'Requires both candidate confirmation and employer verification'}
+                          className="rounded bg-[#2C4364] px-2 py-0.5 font-semibold text-white hover:bg-[#1F3048] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          Close Placement
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
       </div>
+
+      {/* Record Interview Outcome Modal */}
+      {outcomeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setOutcomeTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-serif text-lg font-bold text-[#151515]">Record Interview Outcome</h3>
+            <p className="mt-0.5 text-xs text-[#5C6460]">
+              {outcomeTarget.candidateId?.fullName} — {outcomeTarget.jobId?.title || outcomeTarget.requirementId?.title}
+            </p>
+            <form onSubmit={submitOutcome} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Outcome</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { value: 'proceed', label: 'Success (Select)', cls: 'border-emerald-300 bg-emerald-50 text-emerald-700' },
+                    { value: 'hold', label: 'On Hold', cls: 'border-amber-300 bg-amber-50 text-amber-800' },
+                    { value: 'reject', label: 'Failure (Reject)', cls: 'border-red-300 bg-red-50 text-red-700' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setOutcomeChoice(opt.value as any)}
+                      className={`rounded-lg border px-2 py-2 text-[11px] font-semibold transition ${
+                        outcomeChoice === opt.value
+                          ? opt.cls
+                          : 'border-[#E2E6E3] bg-white text-[#5C6460]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Rating (1–5)</label>
+                <select
+                  value={outcomeRating}
+                  onChange={(e) => setOutcomeRating(Number(e.target.value))}
+                  className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm"
+                >
+                  {[5, 4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>{n} / 5</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Outcome Notes *</label>
+                <textarea
+                  required
+                  minLength={3}
+                  rows={3}
+                  value={outcomeNotes}
+                  onChange={(e) => setOutcomeNotes(e.target.value)}
+                  placeholder="Summarize interview performance and reason for outcome..."
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOutcomeTarget(null)}
+                  className="rounded-xl border border-[#E2E6E3] px-4 py-2 font-semibold text-[#5C6460]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOutcome}
+                  className="rounded-xl bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048] disabled:opacity-60"
+                >
+                  {savingOutcome ? 'Saving...' : 'Save Outcome'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Issue / Edit Offer Modal */}
+      {showOfferModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setShowOfferModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-serif text-lg font-bold text-[#151515]">
+              {editingOffer ? 'Edit Job Offer' : 'Issue Job Offer'}
+            </h3>
+            <p className="mt-0.5 text-xs text-[#5C6460]">
+              {editingOffer
+                ? `${editingOffer.candidateId?.fullName || 'Candidate'} — ${editingOffer.applicationId?.jobId?.title || 'Role'}`
+                : 'Release a formal offer and automatically start onboarding placement tracking.'}
+            </p>
+            <form onSubmit={submitOfferForm} className="mt-4 space-y-3 text-xs">
+              {!editingOffer && (
+                <div>
+                  <label className="mb-1 block font-semibold text-[#151515]">Candidate Application *</label>
+                  {eligibleAppsForOffer.length === 0 ? (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+                      No eligible applications without an active offer. Select or shortlist a candidate first.
+                    </p>
+                  ) : (
+                    <select
+                      required
+                      value={offerForm.applicationId}
+                      onChange={(e) => setOfferForm({ ...offerForm, applicationId: e.target.value })}
+                      className="w-full rounded-xl border border-[#E2E6E3] bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Select candidate...</option>
+                      {eligibleAppsForOffer.map((a) => (
+                        <option key={a._id} value={a._id}>
+                          {a.candidateId?.fullName || 'Candidate'} — {a.jobId?.title || 'Role'} ({String(a.status).replace(/_/g, ' ')})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Offered Annual CTC (INR) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={offerForm.offeredCTCINR}
+                  onChange={(e) => setOfferForm({ ...offerForm, offeredCTCINR: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Proposed Joining Date *</label>
+                <input
+                  type="date"
+                  min={todayIst}
+                  required
+                  value={offerForm.joiningDate}
+                  onChange={(e) => setOfferForm({ ...offerForm, joiningDate: e.target.value })}
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Pre-joining Milestones (comma separated)</label>
+                <input
+                  value={offerForm.milestonesText}
+                  onChange={(e) => setOfferForm({ ...offerForm, milestonesText: e.target.value })}
+                  placeholder="Document Verification, Joining Confirmation"
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOfferModal(false)}
+                  className="rounded-xl border border-[#E2E6E3] px-4 py-2 font-semibold text-[#5C6460]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOffer || (!editingOffer && eligibleAppsForOffer.length === 0)}
+                  className="rounded-xl bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048] disabled:opacity-60"
+                >
+                  {savingOffer ? 'Saving...' : editingOffer ? 'Save Changes' : 'Release Offer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Offer Status Update Modal */}
+      {offerStatusTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setOfferStatusTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-serif text-lg font-bold text-[#151515] capitalize">
+              Mark Offer {offerStatusTarget.nextStatus}
+            </h3>
+            <p className="mt-0.5 text-xs text-[#5C6460]">
+              {offerStatusTarget.offer.candidateId?.fullName || 'Candidate'} — {formatINR(offerStatusTarget.offer.offeredCTCINR)}
+            </p>
+            <form onSubmit={submitOfferStatusChange} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">Notes / Reason (optional)</label>
+                <textarea
+                  rows={3}
+                  value={offerStatusNote}
+                  onChange={(e) => setOfferStatusNote(e.target.value)}
+                  placeholder={`Add details about marking this offer ${offerStatusTarget.nextStatus}...`}
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOfferStatusTarget(null)}
+                  className="rounded-xl border border-[#E2E6E3] px-4 py-2 font-semibold text-[#5C6460]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOffer}
+                  className="rounded-xl bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048] disabled:opacity-60"
+                >
+                  {savingOffer ? 'Updating...' : 'Confirm'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Offer Details Modal */}
+      {detailOffer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setDetailOffer(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#E2E6E3] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-[#151515]">Offer Details</h3>
+                <p className="text-[#5C6460]">{detailOffer.candidateId?.fullName || 'Candidate'}</p>
+              </div>
+              <button type="button" onClick={() => setDetailOffer(null)} className="rounded px-2 py-1 text-[#5C6460] hover:bg-[#F7F8F6]">✕</button>
+            </div>
+            <div className="space-y-2">
+              <p><strong>Role:</strong> {detailOffer.applicationId?.jobId?.title || '—'}</p>
+              <p><strong>Email:</strong> {detailOffer.candidateId?.email || '—'}</p>
+              <p><strong>Offered CTC:</strong> {formatINR(detailOffer.offeredCTCINR)}</p>
+              <p><strong>Joining Date:</strong> {detailOffer.joiningDate ? String(detailOffer.joiningDate).slice(0, 10) : '—'}</p>
+              <p><strong>Status:</strong> <span className="capitalize font-semibold">{detailOffer.status}</span></p>
+              <p><strong>Milestones:</strong> {(detailOffer.preJoiningMilestones ?? []).join(', ') || '—'}</p>
+              {detailOffer.candidateResponseNote && (
+                <p><strong>Response Note:</strong> {detailOffer.candidateResponseNote}</p>
+              )}
+              {detailOffer.candidateRespondedAt && (
+                <p><strong>Responded At:</strong> {formatDateTimeIST(detailOffer.candidateRespondedAt)}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Verify Joining Modal */}
+      {verifyTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setVerifyTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-serif text-lg font-bold text-[#151515]">Verify Candidate Joining</h3>
+            <p className="mt-0.5 text-xs text-[#5C6460]">
+              {verifyTarget.candidateId?.fullName || 'Candidate'} — {verifyTarget.applicationId?.jobId?.title || 'Role'}
+            </p>
+            <form onSubmit={submitVerifyJoining} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-[#151515]">HR Verification Evidence / Confirmation *</label>
+                <textarea
+                  required
+                  minLength={3}
+                  rows={3}
+                  value={verifyEvidence}
+                  onChange={(e) => setVerifyEvidence(e.target.value)}
+                  placeholder="e.g. Employee ID EMP-1042 issued, signed joining form verified by HR..."
+                  className="w-full rounded-xl border border-[#E2E6E3] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerifyTarget(null)}
+                  className="rounded-xl border border-[#E2E6E3] px-4 py-2 font-semibold text-[#5C6460]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPlacement}
+                  className="rounded-xl bg-[#2C4364] px-4 py-2 font-semibold text-white hover:bg-[#1F3048] disabled:opacity-60"
+                >
+                  {savingPlacement ? 'Saving...' : 'Save Verification'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Placement Details Modal */}
+      {detailPlacement && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setDetailPlacement(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E2E6E3] bg-white p-6 shadow-xl space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#E2E6E3] pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-[#151515]">Placement Details</h3>
+                <p className="text-[#5C6460]">{detailPlacement.candidateId?.fullName || 'Candidate'}</p>
+              </div>
+              <button type="button" onClick={() => setDetailPlacement(null)} className="rounded px-2 py-1 text-[#5C6460] hover:bg-[#F7F8F6]">✕</button>
+            </div>
+            <div className="space-y-2">
+              <p><strong>Role:</strong> {detailPlacement.applicationId?.jobId?.title || '—'}</p>
+              <p><strong>Status:</strong> <span className="capitalize font-semibold">{String(detailPlacement.status || '').replace(/_/g, ' ')}</span></p>
+              <p><strong>Channel:</strong> <span className="capitalize">{detailPlacement.hiringChannel || 'direct'}</span></p>
+              <p><strong>Offered CTC:</strong> {detailPlacement.offerId?.offeredCTCINR ? formatINR(detailPlacement.offerId.offeredCTCINR) : '—'}</p>
+              <p><strong>Expected Joining:</strong> {detailPlacement.offerId?.joiningDate ? String(detailPlacement.offerId.joiningDate).slice(0, 10) : '—'}</p>
+              <p><strong>Candidate Confirmed:</strong> {detailPlacement.joiningConfirmedByCandidate ? `Yes (${detailPlacement.joiningConfirmedAt ? formatDateTimeIST(detailPlacement.joiningConfirmedAt) : 'Recorded'})` : 'Pending'}</p>
+              <p><strong>Employer Verified:</strong> {detailPlacement.employerVerifiedAt ? `Yes (${formatDateTimeIST(detailPlacement.employerVerifiedAt)})` : 'Pending'}</p>
+              {detailPlacement.employerVerificationEvidence && (
+                <p><strong>Verification Evidence:</strong> {detailPlacement.employerVerificationEvidence}</p>
+              )}
+              {detailPlacement.closedAt && (
+                <p><strong>Closed At:</strong> {formatDateTimeIST(detailPlacement.closedAt)}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

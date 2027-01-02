@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff, X } from 'lucide-react';
 import { candidateApi, setSession } from '../lib/api';
@@ -18,9 +18,22 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [error]);
+
+  useEffect(() => {
+    if (!info) return;
+    const t = window.setTimeout(() => setInfo(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [info]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const normalizedEmail = email.trim().toLowerCase();
+    const exactEmail = email.trim();
+    const normalizedEmail = exactEmail.toLowerCase();
     setLoading(true);
     setError(null);
     setInfo(null);
@@ -28,7 +41,7 @@ export default function LoginPage() {
       if (mode === 'login') {
         const { data } = await candidateApi.post(
           '/auth/login',
-          { email: normalizedEmail, password },
+          { email: exactEmail, password },
           { timeout: 10000 }
         );
         if (data.success && data.data) {
@@ -146,7 +159,7 @@ export default function LoginPage() {
               autoCorrect="off"
               spellCheck={false}
               value={email}
-              onChange={(e) => setEmail(e.target.value.toLowerCase())}
+              onChange={(e) => setEmail(e.target.value)}
               className="mt-1 w-full rounded-lg border border-[#E2E6E3] px-3 py-2 text-sm focus:border-[#079B55] focus:outline-none"
             />
           </div>

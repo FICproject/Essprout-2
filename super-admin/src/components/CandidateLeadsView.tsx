@@ -31,6 +31,7 @@ export function CandidateLeadsView() {
   const [viewTab, setViewTab] = useState<'active' | 'deleted'>('active');
   const [analytics, setAnalytics] = useState<any>(null);
   const [search, setSearch] = useState('');
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -83,8 +84,11 @@ export function CandidateLeadsView() {
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    const timer = setTimeout(() => {
+      load(search);
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -697,14 +701,22 @@ export function CandidateLeadsView() {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onFocus={() => setShowSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setShowSuggestions(true);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
+                  setShowSuggestions(false);
                   load();
+                } else if (e.key === 'Escape') {
+                  setShowSuggestions(false);
                 }
               }}
-              placeholder="Search by name, job role, skills, location (comma separated, e.g. Hyderabad, Java)..."
+              placeholder="Search by name, job role, skills, location (results update automatically)..."
               className="h-10 w-full min-w-0 rounded-xl border border-[#E2E6E3] bg-white pl-3.5 pr-9 text-sm focus:border-[#1E354D] focus:outline-none"
             />
             {search && (
@@ -713,6 +725,7 @@ export function CandidateLeadsView() {
                 aria-label="Clear search"
                 onClick={() => {
                   setSearch('');
+                  setShowSuggestions(false);
                   load('');
                 }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#5C6460] hover:bg-[#F7F8F6] hover:text-[#151515]"
@@ -720,10 +733,49 @@ export function CandidateLeadsView() {
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
+            {showSuggestions && search.trim().length > 0 && (
+              <div className="absolute left-0 right-0 top-11 z-30 max-h-60 overflow-y-auto rounded-xl border border-[#E2E6E3] bg-white shadow-lg">
+                {loading ? (
+                  <p className="px-3.5 py-2.5 text-xs text-[#5C6460]">Searching matching leads...</p>
+                ) : activeRows.length === 0 ? (
+                  <p className="px-3.5 py-2.5 text-xs text-[#5C6460]">No matching leads found for &ldquo;{search.trim()}&rdquo;</p>
+                ) : (
+                  activeRows.slice(0, 8).map((lead) => (
+                    <button
+                      key={lead._id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setSearch(lead.fullName);
+                        setShowSuggestions(false);
+                        load(lead.fullName);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 border-b border-[#E2E6E3] px-3.5 py-2.5 text-left text-xs transition last:border-0 hover:bg-[#F7F8F6]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#151515]">{lead.fullName}</p>
+                        <p className="truncate text-[11px] text-[#5C6460]">
+                          {lead.email}
+                          {lead.location ? ` • ${lead.location}` : ''}
+                        </p>
+                      </div>
+                      {lead.skills?.length > 0 && (
+                        <span className="shrink-0 truncate max-w-[140px] rounded-md bg-[#1E354D]/5 px-2 py-0.5 text-[10px] font-medium text-[#1E354D]">
+                          {lead.skills.slice(0, 2).join(', ')}
+                        </span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
           <button
             type="button"
-            onClick={() => load()}
+            onClick={() => {
+              setShowSuggestions(false);
+              load();
+            }}
             className="inline-flex h-10 w-full shrink-0 items-center justify-center rounded-xl bg-[#1E354D] px-5 text-xs font-semibold text-white transition hover:bg-[#152638] sm:w-auto"
           >
             Search
