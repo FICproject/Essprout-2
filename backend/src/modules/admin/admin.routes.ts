@@ -38,6 +38,14 @@ import type { RequestWithId } from '../../middleware/requestId.middleware.js';
 import { recordAuditLog } from '../../services/audit.service.js';
 import { pricingRouter } from './pricing.routes.js';
 import { createSignedObjectUrl } from '../../services/storage.service.js';
+import {
+  isRazorpayConfigured,
+  isRazorpayWebhookSecretConfigured,
+} from '../../services/razorpay.service.js';
+import {
+  fulfillPaidOrder,
+  syncPaymentWithRazorpay,
+} from '../payments/payments.routes.js';
 
 export const adminRouter = Router();
 
@@ -1899,8 +1907,8 @@ adminRouter.get('/payments', async (req, res, next) => {
         codeLookupPlan?.validityDays ||
         null;
 
-      const shouldSyncPaid =
-        p.status === 'created' && (Boolean(p.razorpayPaymentId) || sub?.paymentStatus === 'paid');
+      // Only auto-sync to paid when an already-verified linked subscription is marked paid.
+      const shouldSyncPaid = p.status === 'created' && sub?.paymentStatus === 'paid';
       const effectiveStatus = shouldSyncPaid ? 'paid' : p.status;
       const effectivePaidAt = shouldSyncPaid ? p.paidAt || p.createdAt : p.paidAt;
       if (shouldSyncPaid) {
@@ -1966,6 +1974,195 @@ adminRouter.get('/payments', async (req, res, next) => {
     next(err);
   }
 });
+
+adminRouter.get('/payments/gateway-status', (_req, res) => {
+  res.json({
+    success: true,
+    message: 'Payment gateway configuration status',
+    data: {
+      razorpayConfigured: isRazorpayConfigured(),
+      webhookSecretConfigured: isRazorpayWebhookSecretConfigured(),
+      webhookPath: '/api/v1/payments/webhook',
+      supportedEvents: [
+        'payment.captured',
+        'payment.failed',
+        'order.paid',
+        'refund.created',
+        'refund.processed',
+        'refund.failed',
+      ],
+    },
+  });
+});
+
+adminRouter.post(
+  '/payments/sync-pending',
+  requirePermission(PERMISSIONS.MANAGE_PAYMENTS),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      if (!isRazorpayConfigured()) {
+        res.status(503).json({
+          success: false,
+          message:
+            'Razorpay API keys (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server.',
+        });
+        return;
+      }
+
+      const pending = await Payment.find({
+        status: 'created',
+        razorpayOrderId: { $regex: '^order_' },
+      })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .select('_id')
+        .lean();
+
+      let checked = 0;
+      let updatedToPaid = 0;
+      let updatedToFailed = 0;
+      let updatedToRefunded = 0;
+      let errors = 0;
+
+      for (const row of pending) {
+        checked += 1;
+        try {
+          const result = await syncPaymentWithRazorpay(
+            row._id.toString(),
+            req.user!.id,
+            req.requestId
+          );
+          if (result.synced && result.changed) {
+            if (result.newStatus === 'paid') updatedToPaid += 1;
+            else if (result.newStatus === 'failed') updatedToFailed += 1;
+            else if (result.newStatus === 'refunded') updatedToRefunded += 1;
+          }
+        } catch {
+          errors += 1;
+        }
+      }
+
+      res.json({
+        success: true,
+        message: `Synced ${checked} pending payment(s): ${updatedToPaid} paid, ${updatedToFailed} failed, ${updatedToRefunded} refunded${
+          errors > 0 ? `, ${errors} could not be fetched` : ''
+        }.`,
+        data: { checked, updatedToPaid, updatedToFailed, updatedToRefunded, errors },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+adminRouter.post(
+  '/payments/:id/sync',
+  requirePermission(PERMISSIONS.MANAGE_PAYMENTS),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const result = await syncPaymentWithRazorpay(
+        String(req.params.id),
+        req.user!.id,
+        req.requestId
+      );
+      if (!result.found) {
+        res.status(404).json({ success: false, message: 'Payment not found' });
+        return;
+      }
+      if (!result.synced) {
+        res.status(503).json({ success: false, message: result.reason });
+        return;
+      }
+      res.json({
+        success: true,
+        message: result.changed
+          ? `Payment status updated from ${result.prevStatus} to ${result.newStatus}.`
+          : `Status verified with Razorpay: ${result.newStatus} (${result.gatewayStatus}).`,
+        data: result.payment,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+adminRouter.patch(
+  '/payments/:id/status',
+  requirePermission(PERMISSIONS.MANAGE_PAYMENTS),
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          status: z.enum(['paid', 'failed', 'created', 'refunded']),
+          reason: z.string().trim().min(3, 'Reason is required for manual status updates').max(500),
+          razorpayPaymentId: z.string().trim().max(120).optional(),
+        })
+        .parse(req.body);
+
+      const payment = await Payment.findById(req.params.id);
+      if (!payment) {
+        res.status(404).json({ success: false, message: 'Payment not found' });
+        return;
+      }
+
+      const prevStatus = payment.status;
+      const now = new Date();
+      payment.status = parsed.status;
+      payment.lastSyncedAt = now;
+      if (parsed.razorpayPaymentId) {
+        payment.razorpayPaymentId = parsed.razorpayPaymentId;
+      }
+
+      if (parsed.status === 'paid') {
+        payment.paidAt = payment.paidAt || now;
+        payment.failureCode = undefined;
+        payment.failureReason = undefined;
+        payment.failedAt = undefined;
+        payment.cancelledByUser = false;
+        payment.gatewayStatus = 'manual_paid';
+      } else if (parsed.status === 'failed') {
+        payment.failedAt = payment.failedAt || now;
+        payment.failureCode = 'ADMIN_MARKED_FAILED';
+        payment.failureReason = parsed.reason;
+        payment.gatewayStatus = 'manual_failed';
+      } else if (parsed.status === 'refunded') {
+        payment.refundStatus = 'refund_processed';
+        payment.refundProcessedAt = payment.refundProcessedAt || now;
+        payment.gatewayStatus = 'manual_refunded';
+      } else {
+        payment.gatewayStatus = 'created';
+      }
+
+      await payment.save();
+
+      if (parsed.status === 'paid' && prevStatus !== 'paid') {
+        await fulfillPaidOrder(payment.id, req.user!.id, req.requestId);
+      }
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: 'PAYMENT_STATUS_MANUALLY_UPDATED',
+        targetType: 'Payment',
+        targetId: payment.id,
+        requestId: req.requestId,
+        reason: parsed.reason,
+        metadata: {
+          fromStatus: prevStatus,
+          toStatus: parsed.status,
+          razorpayPaymentId: payment.razorpayPaymentId,
+        },
+      });
+
+      res.json({
+        success: true,
+        message: `Payment marked as ${parsed.status}.`,
+        data: payment,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 adminRouter.get('/subscriptions', async (_req, res, next) => {
   try {

@@ -29,5 +29,9 @@
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "nodemailer": "^11.4.1"
   }
 }

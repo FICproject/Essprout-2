@@ -18,6 +18,7 @@ import { BranchVerificationView } from './components/BranchVerificationView';
 import { JobsView } from './components/JobsView';
 import { CandidateLeadsView } from './components/CandidateLeadsView';
 import { LeadExtractionAdminView } from './components/LeadExtractionAdminView';
+import { ExecutiveHiringAdminView } from './components/ExecutiveHiringAdminView';
 import { CandidatesManagementView } from './components/CandidatesManagementView';
 import { ApplicationsManagementView } from './components/ApplicationsManagementView';
 import { BannersView } from './components/BannersView';
@@ -49,6 +50,7 @@ const SIDEBAR_MODULES: SidebarItem[] = [
   { id: 'applications', name: 'Application Management', path: '/applications', permission: PERMISSIONS.MANAGE_PLATFORM },
   { id: 'leads', name: 'Candidate Leads', path: '/leads', permission: PERMISSIONS.MANAGE_PLATFORM },
   { id: 'lead-extraction', name: 'Lead Extraction', path: '/lead-extraction', permission: PERMISSIONS.MANAGE_PLATFORM },
+  { id: 'executive-hiring', name: 'Executive Hiring', path: '/executive-hiring', permission: PERMISSIONS.MANAGE_PLATFORM },
   { id: 'candidates', name: 'Candidates Management', path: '/candidates', permission: PERMISSIONS.MANAGE_PLATFORM },
   { id: 'hrms', name: 'HR Management', path: '/hrms', permission: PERMISSIONS.MANAGE_HRMS },
   { id: 'banners', name: 'Banners', path: '/banners', permission: PERMISSIONS.MANAGE_PLATFORM },
@@ -671,6 +673,14 @@ function SuperAdminApp() {
             element={
               <PermissionGuard user={user} permission={PERMISSIONS.MANAGE_PLATFORM}>
                 <LeadExtractionAdminView />
+              </PermissionGuard>
+            }
+          />
+          <Route
+            path="/executive-hiring"
+            element={
+              <PermissionGuard user={user} permission={PERMISSIONS.MANAGE_PLATFORM}>
+                <ExecutiveHiringAdminView />
               </PermissionGuard>
             }
           />

@@ -2,6 +2,7 @@ declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => {
       open: () => void;
+      on?: (event: string, handler: (response: Record<string, any>) => void) => void;
     };
   }
 }
@@ -29,6 +30,14 @@ export function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
+export interface RazorpayFailurePayload {
+  code?: string;
+  description?: string;
+  reason?: string;
+  paymentId?: string;
+  orderId?: string;
+}
+
 export interface RazorpayCheckoutOptions {
   keyId: string;
   orderId: string;
@@ -45,6 +54,7 @@ export interface RazorpayCheckoutOptions {
     razorpay_payment_id: string;
     razorpay_signature: string;
   }) => void | Promise<void>;
+  onFailure?: (failure: RazorpayFailurePayload) => void | Promise<void>;
   onDismiss?: () => void;
 }
 
@@ -68,6 +78,20 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions) {
       ondismiss: options.onDismiss,
     },
   });
+
+  if (typeof rzp.on === 'function' && options.onFailure) {
+    rzp.on('payment.failed', (resp) => {
+      const err = resp?.error ?? {};
+      const meta = err?.metadata ?? {};
+      void options.onFailure?.({
+        code: err.code ? String(err.code) : undefined,
+        description: err.description ? String(err.description) : undefined,
+        reason: err.reason ? String(err.reason) : undefined,
+        paymentId: meta.payment_id ? String(meta.payment_id) : undefined,
+        orderId: meta.order_id ? String(meta.order_id) : options.orderId,
+      });
+    });
+  }
 
   rzp.open();
 }

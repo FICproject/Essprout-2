@@ -28,6 +28,9 @@ import {
 import {
   createRazorpayOrder,
   isRazorpayConfigured,
+  isRazorpayWebhookSecretConfigured,
+  resolveRazorpayOrderStatus,
+  verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
 } from '../../services/razorpay.service.js';
 import {
@@ -222,9 +225,37 @@ paymentsRouter.post('/razorpay/order', authenticate, async (req: AuthenticatedRe
       validityDays: parsed.validityDays,
     });
 
+    // Server-side price validation when ordering a known plan (prevents client price tampering)
+    let authoritativeAmountINR = parsed.amountINR;
+    if (planDetails.planDoc && purpose !== 'hot_job' && purpose !== 'career_service') {
+      const pDoc = planDetails.planDoc as unknown as {
+        basePriceINR?: number;
+        priceMonthlyINR?: number;
+        gstApplicable?: boolean;
+        gstPercent?: number;
+        gstAmountINR?: number;
+        totalPriceINR?: number;
+      };
+      const base = Number(pDoc.basePriceINR ?? pDoc.priceMonthlyINR ?? 0);
+      const gst = pDoc.gstApplicable
+        ? Number(pDoc.gstAmountINR ?? Math.round((base * Number(pDoc.gstPercent ?? 18)) / 100))
+        : 0;
+      const expectedTotal = Number(pDoc.totalPriceINR ?? base + gst);
+      if (expectedTotal > 0) {
+        if (Math.abs(parsed.amountINR - expectedTotal) > 1) {
+          res.status(400).json({
+            success: false,
+            message: `Order amount mismatch. Expected ₹${expectedTotal} for the selected plan.`,
+          });
+          return;
+        }
+        authoritativeAmountINR = expectedTotal;
+      }
+    }
+
     const receipt = parsed.receipt || `rcpt_${Date.now()}`;
     const order = await createRazorpayOrder({
-      amountINR: parsed.amountINR,
+      amountINR: authoritativeAmountINR,
       receipt,
       notes: {
         userId: req.user!.id,
@@ -252,12 +283,13 @@ paymentsRouter.post('/razorpay/order', authenticate, async (req: AuthenticatedRe
       billingCycle: parsed.billingCycle ?? (purpose === 'career_service' ? 'one_time' : 'monthly'),
       validityDays: planDetails.validityDays,
       serviceType: parsed.serviceType,
-      amountINR: parsed.amountINR,
+      amountINR: authoritativeAmountINR,
       currency: 'INR',
       razorpayOrderId: order.id,
       invoiceNumber,
       idempotencyKey: parsed.idempotencyKey,
       status: 'created',
+      gatewayStatus: 'created',
     });
 
     if (purpose === 'career_service' && parsed.serviceType) {
@@ -602,7 +634,7 @@ paymentsRouter.post('/create-order', authenticate, async (req: AuthenticatedRequ
   }
 });
 
-async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: string) {
+export async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: string) {
   const payment = await Payment.findById(paymentId);
   if (!payment) return null;
 
@@ -753,73 +785,376 @@ async function fulfillPaidOrder(paymentId: string, actorId: string, requestId?: 
   return payment;
 }
 
-paymentsRouter.post('/verify', authenticate, async (req: AuthenticatedRequest & RequestWithId, res, next) => {
-  try {
-    const parsed = paymentVerifySchema.parse(req.body);
-    const secret = env.PAYMENT_KEY_SECRET;
-    if (secret && !secret.startsWith('your-')) {
-      const expected = crypto
-        .createHmac('sha256', secret)
-        .update(`${parsed.razorpayOrderId}|${parsed.razorpayPaymentId}`)
-        .digest('hex');
-      if (expected !== parsed.razorpaySignature) {
-        res.status(400).json({ success: false, message: 'Invalid payment signature' });
-        return;
-      }
-    }
-
-    const payment = await Payment.findOneAndUpdate(
-      { razorpayOrderId: parsed.razorpayOrderId, userId: req.user!.id },
-      {
-        razorpayPaymentId: parsed.razorpayPaymentId,
-        razorpaySignature: parsed.razorpaySignature,
-        status: 'paid',
-        paidAt: new Date(),
-      },
-      { new: true }
-    );
-    if (!payment) {
-      res.status(404).json({ success: false, message: 'Payment order not found' });
-      return;
-    }
-
-    await fulfillPaidOrder(payment.id, req.user!.id, req.requestId);
-    res.json({ success: true, message: 'Payment verified', data: payment });
-  } catch (err) {
-    next(err);
+export async function syncPaymentWithRazorpay(
+  paymentId: string,
+  actorId: string,
+  requestId?: string
+) {
+  const payment = await Payment.findById(paymentId);
+  if (!payment) {
+    return { found: false as const, synced: false as const, reason: 'Payment not found' };
   }
+  if (!isRazorpayConfigured()) {
+    return {
+      found: true as const,
+      synced: false as const,
+      payment,
+      reason: 'Razorpay API keys are not configured on the server',
+    };
+  }
+  if (!payment.razorpayOrderId || !payment.razorpayOrderId.startsWith('order_')) {
+    return {
+      found: true as const,
+      synced: false as const,
+      payment,
+      reason: 'Invalid Razorpay order ID',
+    };
+  }
+
+  const prevStatus = payment.status;
+  const resolved = await resolveRazorpayOrderStatus(payment.razorpayOrderId);
+  const now = new Date();
+  payment.gatewayStatus = resolved.gatewayStatus;
+  payment.lastSyncedAt = now;
+  if (resolved.paymentId && !payment.razorpayPaymentId) {
+    payment.razorpayPaymentId = resolved.paymentId;
+  }
+
+  let changed = false;
+  if (resolved.status === 'refunded' && payment.status !== 'refunded') {
+    payment.status = 'refunded';
+    payment.refundStatus = 'refund_processed';
+    payment.refundProcessedAt = payment.refundProcessedAt || now;
+    changed = true;
+  } else if (
+    resolved.status === 'paid' &&
+    payment.status !== 'refunded' &&
+    payment.status !== 'paid'
+  ) {
+    payment.status = 'paid';
+    payment.paidAt = payment.paidAt || resolved.paidAt || now;
+    payment.failureCode = undefined;
+    payment.failureReason = undefined;
+    payment.failedAt = undefined;
+    payment.cancelledByUser = false;
+    changed = true;
+  } else if (resolved.status === 'failed' && payment.status === 'created') {
+    payment.status = 'failed';
+    payment.failedAt = payment.failedAt || now;
+    payment.failureCode = resolved.failureCode;
+    payment.failureReason = resolved.failureReason;
+    changed = true;
+  }
+
+  await payment.save();
+
+  if (changed && payment.status === 'paid') {
+    await fulfillPaidOrder(payment.id, actorId, requestId);
+  }
+
+  if (changed) {
+    await recordAuditLog({
+      actorId,
+      action: 'PAYMENT_GATEWAY_SYNCED',
+      targetType: 'Payment',
+      targetId: payment.id,
+      requestId,
+      metadata: {
+        fromStatus: prevStatus,
+        toStatus: payment.status,
+        gatewayStatus: resolved.gatewayStatus,
+        razorpayPaymentId: payment.razorpayPaymentId,
+        failureReason: payment.failureReason,
+      },
+    });
+  }
+
+  return {
+    found: true as const,
+    synced: true as const,
+    changed,
+    prevStatus,
+    newStatus: payment.status,
+    gatewayStatus: resolved.gatewayStatus,
+    payment,
+  };
+}
+
+const markFailedSchema = z.object({
+  razorpayOrderId: z.string().min(1),
+  razorpayPaymentId: z.string().optional(),
+  failureCode: z.string().max(120).optional(),
+  failureReason: z.string().max(500).optional(),
+  cancelledByUser: z.boolean().optional(),
 });
 
-// Idempotent Payment Gateway Webhook
-const webhookSchema = z.object({
+paymentsRouter.post(
+  '/mark-failed',
+  authenticate,
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const parsed = markFailedSchema.parse(req.body);
+      const ownershipFilter = req.user?.companyId
+        ? {
+            razorpayOrderId: parsed.razorpayOrderId,
+            $or: [{ userId: req.user.id }, { companyId: req.user.companyId }],
+          }
+        : { razorpayOrderId: parsed.razorpayOrderId, userId: req.user!.id };
+
+      const payment = await Payment.findOne(ownershipFilter);
+      if (!payment) {
+        res.status(404).json({ success: false, message: 'Payment order not found' });
+        return;
+      }
+
+      // Never downgrade a paid or refunded payment back to failed
+      if (payment.status === 'paid' || payment.status === 'refunded') {
+        res.json({
+          success: true,
+          message: `Payment is already ${payment.status}; status preserved.`,
+          data: payment,
+        });
+        return;
+      }
+
+      const now = new Date();
+      payment.status = 'failed';
+      payment.failedAt = payment.failedAt || now;
+      payment.cancelledByUser = Boolean(parsed.cancelledByUser);
+      payment.failureCode =
+        parsed.failureCode || (parsed.cancelledByUser ? 'USER_CANCELLED' : 'PAYMENT_FAILED');
+      payment.failureReason =
+        parsed.failureReason ||
+        (parsed.cancelledByUser ? 'Payment cancelled by user' : 'Payment failed at checkout');
+      payment.gatewayStatus = parsed.cancelledByUser ? 'cancelled' : 'failed';
+      if (parsed.razorpayPaymentId && !payment.razorpayPaymentId) {
+        payment.razorpayPaymentId = parsed.razorpayPaymentId;
+      }
+      await payment.save();
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        action: parsed.cancelledByUser ? 'PAYMENT_CANCELLED' : 'PAYMENT_FAILED',
+        targetType: 'Payment',
+        targetId: payment.id,
+        requestId: req.requestId,
+        metadata: {
+          razorpayOrderId: payment.razorpayOrderId,
+          failureCode: payment.failureCode,
+          failureReason: payment.failureReason,
+        },
+      });
+
+      res.json({
+        success: true,
+        message: 'Payment status updated to failed',
+        data: payment,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+paymentsRouter.post(
+  '/verify',
+  authenticate,
+  async (req: AuthenticatedRequest & RequestWithId, res, next) => {
+    try {
+      const parsed = paymentVerifySchema.parse(req.body);
+      if (isRazorpayConfigured() && !env.PAYMENT_KEY_SECRET.startsWith('your-')) {
+        const isValid = verifyRazorpayPaymentSignature(
+          parsed.razorpayOrderId,
+          parsed.razorpayPaymentId,
+          parsed.razorpaySignature
+        );
+        if (!isValid) {
+          await recordAuditLog({
+            actorId: req.user!.id,
+            action: 'PAYMENT_SIGNATURE_INVALID',
+            targetType: 'Payment',
+            targetId: parsed.razorpayOrderId,
+            requestId: req.requestId,
+            metadata: { razorpayPaymentId: parsed.razorpayPaymentId },
+          });
+          res.status(400).json({ success: false, message: 'Invalid payment signature' });
+          return;
+        }
+      }
+
+      const existing = await Payment.findOne({
+        razorpayOrderId: parsed.razorpayOrderId,
+        userId: req.user!.id,
+      });
+      if (!existing) {
+        res.status(404).json({ success: false, message: 'Payment order not found' });
+        return;
+      }
+      if (existing.status === 'refunded') {
+        res.json({
+          success: true,
+          message: 'Payment already refunded',
+          data: existing,
+        });
+        return;
+      }
+
+      existing.razorpayPaymentId = parsed.razorpayPaymentId;
+      existing.razorpaySignature = parsed.razorpaySignature;
+      existing.status = 'paid';
+      existing.paidAt = existing.paidAt || new Date();
+      existing.gatewayStatus = 'captured';
+      existing.lastSyncedAt = new Date();
+      existing.failureCode = undefined;
+      existing.failureReason = undefined;
+      existing.failedAt = undefined;
+      existing.cancelledByUser = false;
+      await existing.save();
+
+      await fulfillPaidOrder(existing.id, req.user!.id, req.requestId);
+      res.json({ success: true, message: 'Payment verified', data: existing });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Idempotent Payment Gateway Webhook (supports BOTH native Razorpay payloads & internal test payloads)
+const legacyWebhookSchema = z.object({
   idempotencyKey: z.string().min(4),
   eventType: z.string().default('payment.captured'),
   razorpayOrderId: z.string().min(1),
   razorpayPaymentId: z.string().min(1),
+  failureCode: z.string().optional(),
+  failureReason: z.string().optional(),
 });
 
 paymentsRouter.post('/webhook', async (req: RequestWithId, res, next) => {
   try {
-    const signature = req.headers['x-razorpay-signature'];
-    if (
-      env.PAYMENT_WEBHOOK_SECRET &&
-      env.PAYMENT_WEBHOOK_SECRET !== 'dev-webhook-secret' &&
-      !env.PAYMENT_WEBHOOK_SECRET.startsWith('your-')
-    ) {
-      const expectedSig = crypto
-        .createHmac('sha256', env.PAYMENT_WEBHOOK_SECRET)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-      if (signature !== expectedSig) {
+    const rawBody =
+      (req as typeof req & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+    const signature = String(req.headers['x-razorpay-signature'] || '');
+    const webhookSecretConfigured = isRazorpayWebhookSecretConfigured();
+
+    if (webhookSecretConfigured) {
+      if (!verifyRazorpayWebhookSignature(rawBody, signature, env.PAYMENT_WEBHOOK_SECRET)) {
         res.status(400).json({ success: false, message: 'Invalid webhook signature' });
         return;
       }
+    } else if (env.NODE_ENV === 'production') {
+      res.status(503).json({
+        success: false,
+        message: 'Razorpay webhook secret is not configured on the server',
+      });
+      return;
     }
 
-    const parsed = webhookSchema.parse(req.body);
-    const alreadyProcessed = await WebhookEventModel.findOne({
-      idempotencyKey: parsed.idempotencyKey,
-    }).lean();
+    let idempotencyKey = '';
+    let eventType = '';
+    let razorpayOrderId = '';
+    let razorpayPaymentId: string | undefined;
+    let failureCode: string | undefined;
+    let failureReason: string | undefined;
+    let refundId: string | undefined;
+    let gatewayStatus: string | undefined;
+
+    const bodyObj = req.body as Record<string, any> | undefined;
+    if (bodyObj && typeof bodyObj.event === 'string' && bodyObj.payload) {
+      // Native Razorpay webhook payload
+      eventType = bodyObj.event;
+      const payEntity = bodyObj.payload?.payment?.entity;
+      const ordEntity = bodyObj.payload?.order?.entity;
+      const refEntity = bodyObj.payload?.refund?.entity;
+
+      razorpayPaymentId = payEntity?.id
+        ? String(payEntity.id)
+        : refEntity?.payment_id
+        ? String(refEntity.payment_id)
+        : undefined;
+      razorpayOrderId = payEntity?.order_id
+        ? String(payEntity.order_id)
+        : ordEntity?.id
+        ? String(ordEntity.id)
+        : '';
+      refundId = refEntity?.id ? String(refEntity.id) : undefined;
+      gatewayStatus = payEntity?.status
+        ? String(payEntity.status)
+        : ordEntity?.status
+        ? String(ordEntity.status)
+        : refEntity?.status
+        ? String(refEntity.status)
+        : undefined;
+      failureCode = payEntity?.error_code ? String(payEntity.error_code) : undefined;
+      failureReason =
+        payEntity?.error_description || payEntity?.error_reason || refEntity?.error_description
+          ? String(
+              payEntity?.error_description || payEntity?.error_reason || refEntity?.error_description
+            )
+          : undefined;
+
+      const headerEventId = req.headers['x-razorpay-event-id'];
+      idempotencyKey = headerEventId
+        ? String(headerEventId)
+        : crypto
+            .createHash('sha256')
+            .update(`${eventType}:${razorpayOrderId}:${razorpayPaymentId || ''}:${refundId || ''}`)
+            .digest('hex');
+
+      // Support refund events delivered to the single /webhook endpoint
+      if (eventType.startsWith('refund.') && razorpayPaymentId) {
+        const alreadyRefund = await WebhookEventModel.findOne({ idempotencyKey }).lean();
+        if (alreadyRefund) {
+          res.status(200).json({ success: true, message: 'Webhook already processed', data: { duplicate: true } });
+          return;
+        }
+        await WebhookEventModel.create({
+          idempotencyKey,
+          eventType,
+          orderId: razorpayOrderId || razorpayPaymentId,
+        });
+        const payDoc = await Payment.findOne({ razorpayPaymentId });
+        if (payDoc) {
+          const now = new Date();
+          if (refundId && !payDoc.refundId) payDoc.refundId = refundId;
+          if (eventType === 'refund.created' && payDoc.refundStatus !== 'refund_processed') {
+            payDoc.refundStatus = 'refund_pending';
+            payDoc.refundInitiatedAt = payDoc.refundInitiatedAt || now;
+          } else if (eventType === 'refund.processed') {
+            payDoc.refundStatus = 'refund_processed';
+            payDoc.status = 'refunded';
+            payDoc.refundProcessedAt = now;
+            payDoc.refundFailureReason = undefined;
+          } else if (eventType === 'refund.failed' && payDoc.refundStatus !== 'refund_processed') {
+            payDoc.refundStatus = 'refund_failed';
+            payDoc.refundFailedAt = now;
+            payDoc.refundFailureReason = failureReason || 'Razorpay refund failed';
+          }
+          payDoc.lastSyncedAt = now;
+          await payDoc.save();
+        }
+        res.status(200).json({ success: true, message: `Webhook ${eventType} processed` });
+        return;
+      }
+
+      if (!['payment.captured', 'payment.authorized', 'payment.failed', 'order.paid'].includes(eventType)) {
+        res.status(200).json({ success: true, message: `Event ${eventType} ignored` });
+        return;
+      }
+      if (!razorpayOrderId) {
+        res.status(200).json({ success: true, message: 'Webhook ignored (missing order_id)' });
+        return;
+      }
+    } else {
+      const parsed = legacyWebhookSchema.parse(req.body);
+      idempotencyKey = parsed.idempotencyKey;
+      eventType = parsed.eventType;
+      razorpayOrderId = parsed.razorpayOrderId;
+      razorpayPaymentId = parsed.razorpayPaymentId;
+      failureCode = parsed.failureCode;
+      failureReason = parsed.failureReason;
+    }
+
+    const alreadyProcessed = await WebhookEventModel.findOne({ idempotencyKey }).lean();
     if (alreadyProcessed) {
       res.status(200).json({
         success: true,
@@ -830,29 +1165,72 @@ paymentsRouter.post('/webhook', async (req: RequestWithId, res, next) => {
     }
 
     await WebhookEventModel.create({
-      idempotencyKey: parsed.idempotencyKey,
-      eventType: parsed.eventType,
-      orderId: parsed.razorpayOrderId,
+      idempotencyKey,
+      eventType,
+      orderId: razorpayOrderId,
     });
 
-    const isFailure = parsed.eventType.toLowerCase().includes('fail');
-    const payment = await Payment.findOneAndUpdate(
-      { razorpayOrderId: parsed.razorpayOrderId },
-      {
-        razorpayPaymentId: parsed.razorpayPaymentId,
-        status: isFailure ? 'failed' : 'paid',
-        ...(isFailure ? {} : { paidAt: new Date() }),
-      },
-      { new: true }
-    );
-    if (payment && !isFailure) {
-      await fulfillPaidOrder(payment.id, payment.userId.toString(), req.requestId);
+    const payment = await Payment.findOne({ razorpayOrderId });
+    if (!payment) {
+      res.status(200).json({
+        success: true,
+        message: 'Webhook logged (order not found locally)',
+        data: { duplicate: false, paymentStatus: 'not_found' },
+      });
+      return;
+    }
+
+    const now = new Date();
+    const isFailure = eventType.toLowerCase().includes('fail');
+    const isAuthorizedOnly = eventType === 'payment.authorized';
+
+    payment.lastSyncedAt = now;
+    if (gatewayStatus) payment.gatewayStatus = gatewayStatus;
+    if (razorpayPaymentId) payment.razorpayPaymentId = razorpayPaymentId;
+
+    if (isAuthorizedOnly) {
+      // Do not mark paid until captured
+      if (payment.status === 'created') {
+        payment.gatewayStatus = 'authorized';
+      }
+      await payment.save();
+    } else if (isFailure) {
+      // Never downgrade a paid or refunded payment back to failed
+      if (payment.status !== 'paid' && payment.status !== 'refunded') {
+        payment.status = 'failed';
+        payment.failedAt = payment.failedAt || now;
+        payment.failureCode = failureCode || 'PAYMENT_FAILED';
+        payment.failureReason = failureReason || 'Payment failed at gateway';
+        payment.cancelledByUser = false;
+        await payment.save();
+        await recordAuditLog({
+          actorId: payment.userId.toString(),
+          action: 'PAYMENT_WEBHOOK_FAILED',
+          targetType: 'Payment',
+          targetId: payment.id,
+          requestId: req.requestId,
+          metadata: { eventType, failureCode: payment.failureCode, failureReason: payment.failureReason },
+        });
+      }
+    } else {
+      // payment.captured / order.paid
+      if (payment.status !== 'refunded') {
+        payment.status = 'paid';
+        payment.paidAt = payment.paidAt || now;
+        payment.gatewayStatus = gatewayStatus || 'captured';
+        payment.failureCode = undefined;
+        payment.failureReason = undefined;
+        payment.failedAt = undefined;
+        payment.cancelledByUser = false;
+        await payment.save();
+        await fulfillPaidOrder(payment.id, payment.userId.toString(), req.requestId);
+      }
     }
 
     res.status(200).json({
       success: true,
       message: 'Webhook processed',
-      data: { duplicate: false, paymentStatus: payment?.status ?? 'not_found' },
+      data: { duplicate: false, paymentStatus: payment.status },
     });
   } catch (err) {
     next(err);
@@ -1265,13 +1643,18 @@ paymentsRouter.get(
 paymentsRouter.post('/razorpay/refund-webhook', async (req: RequestWithId, res, next) => {
   try {
     const signature = String(req.headers['x-razorpay-signature'] || '');
-    const rawBody = JSON.stringify(req.body || {});
-    if (
-      env.PAYMENT_WEBHOOK_SECRET &&
-      env.PAYMENT_WEBHOOK_SECRET !== 'dev-webhook-secret' &&
-      !verifyRazorpayWebhookSignature(rawBody, signature, env.PAYMENT_WEBHOOK_SECRET)
-    ) {
-      res.status(400).json({ success: false, message: 'Invalid Razorpay webhook signature' });
+    const rawBody =
+      (req as typeof req & { rawBody?: string }).rawBody ?? JSON.stringify(req.body || {});
+    if (isRazorpayWebhookSecretConfigured()) {
+      if (!verifyRazorpayWebhookSignature(rawBody, signature, env.PAYMENT_WEBHOOK_SECRET)) {
+        res.status(400).json({ success: false, message: 'Invalid Razorpay webhook signature' });
+        return;
+      }
+    } else if (env.NODE_ENV === 'production') {
+      res.status(503).json({
+        success: false,
+        message: 'Razorpay webhook secret is not configured on the server',
+      });
       return;
     }
 

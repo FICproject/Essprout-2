@@ -284,7 +284,28 @@ export default function RegisterPage() {
             setLoading(false);
           }
         },
+        onFailure: (failure) => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: failure.orderId || rzpOrder.id,
+              razorpayPaymentId: failure.paymentId,
+              failureCode: failure.code,
+              failureReason: failure.description || failure.reason || 'Payment failed at gateway',
+              cancelledByUser: false,
+            })
+            .catch(() => {});
+          setError(failure.description || 'Payment failed. You can retry anytime without registering again.');
+          setLoading(false);
+        },
         onDismiss: () => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: rzpOrder.id,
+              failureCode: 'USER_CANCELLED',
+              failureReason: 'Payment cancelled by user',
+              cancelledByUser: true,
+            })
+            .catch(() => {});
           setError('Payment was cancelled. You can retry anytime without registering again.');
           setLoading(false);
         },

@@ -6,7 +6,10 @@ import { employerApi } from '../lib/api';
 
 declare global {
   interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on?: (event: string, handler: (response: Record<string, any>) => void) => void;
+    };
   }
 }
 
@@ -113,7 +116,36 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
             setStatusMsg(`Payment received (${resp.razorpay_payment_id}), pending verification.`);
           }
         },
+        modal: {
+          ondismiss: () => {
+            void employerApi
+              .post('/payments/mark-failed', {
+                razorpayOrderId: order.id,
+                failureCode: 'USER_CANCELLED',
+                failureReason: 'Payment cancelled by user',
+                cancelledByUser: true,
+              })
+              .catch(() => {});
+            setStatusMsg('Payment cancelled.');
+          },
+        },
       });
+      if (typeof rzp.on === 'function') {
+        rzp.on('payment.failed', (resp: any) => {
+          const err = resp?.error ?? {};
+          const meta = err?.metadata ?? {};
+          void employerApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: meta.order_id || order.id,
+              razorpayPaymentId: meta.payment_id,
+              failureCode: err.code,
+              failureReason: err.description || err.reason || 'Payment failed at gateway',
+              cancelledByUser: false,
+            })
+            .catch(() => {});
+          setStatusMsg(err.description || 'Payment failed. Please try again.');
+        });
+      }
       rzp.open();
     } catch (err: any) {
       setStatusMsg(err?.response?.data?.message || 'Could not initiate payment.');
@@ -478,10 +510,10 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
               </div>
             </div>
             <Link
-              to="/employer/support"
+              to="/employer/executive-hiring"
               className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#2C4364] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1F3048]"
             >
-              Enquire Now
+              Request Executive Hiring
             </Link>
           </div>
         </div>

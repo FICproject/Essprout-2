@@ -24,6 +24,7 @@ import { reportsRouter } from './modules/reports/reports.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { siteContentRouter } from './modules/site-content/site-content.routes.js';
 import { leadsExtractionRouter } from './modules/admin/leads-extraction.routes.js';
+import { executiveHiringRouter } from './modules/executive-hiring/executive-hiring.routes.js';
 import { errorHandler } from './middleware/error.middleware.js';
 
 export function createApp() {
@@ -38,7 +39,14 @@ export function createApp() {
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '12mb' }));
+  app.use(
+    express.json({
+      limit: '12mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
   app.use(
     rateLimit({
       windowMs: 15 * 60 * 1000,
@@ -58,6 +66,7 @@ export function createApp() {
 
   app.use(`${API_PREFIX}/auth`, authRouter);
   app.use(`${API_PREFIX}/leads`, leadsExtractionRouter);
+  app.use(`${API_PREFIX}/executive-hiring`, executiveHiringRouter);
   app.use(`${API_PREFIX}/locations`, locationsRouter);
   app.use(`${API_PREFIX}/master-data`, masterDataRouter);
   app.use(`${API_PREFIX}`, openApiRouter);

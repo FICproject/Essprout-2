@@ -749,7 +749,32 @@ export default function DashboardPage() {
             });
           }
         },
-        onDismiss: () => setSaveMsg({ text: 'Payment cancelled.', tone: 'error' }),
+        onFailure: (failure) => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: failure.orderId || rzpOrder.id,
+              razorpayPaymentId: failure.paymentId,
+              failureCode: failure.code,
+              failureReason: failure.description || failure.reason || 'Payment failed at gateway',
+              cancelledByUser: false,
+            })
+            .catch(() => {});
+          setSaveMsg({
+            text: failure.description || 'Payment failed. Please try again.',
+            tone: 'error',
+          });
+        },
+        onDismiss: () => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: rzpOrder.id,
+              failureCode: 'USER_CANCELLED',
+              failureReason: 'Payment cancelled by user',
+              cancelledByUser: true,
+            })
+            .catch(() => {});
+          setSaveMsg({ text: 'Payment cancelled.', tone: 'error' });
+        },
       });
     } catch (err) {
       setSaveMsg({

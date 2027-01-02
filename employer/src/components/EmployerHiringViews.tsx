@@ -179,10 +179,34 @@ export function JobPostingsView({
         },
         modal: {
           ondismiss: () => {
+            void employerApi
+              .post('/payments/mark-failed', {
+                razorpayOrderId: order.id,
+                failureCode: 'USER_CANCELLED',
+                failureReason: 'Payment cancelled by user',
+                cancelledByUser: true,
+              })
+              .catch(() => {});
             setError('Payment cancelled. Job remains a Normal Job.');
           },
         },
       });
+      if (typeof (rzp as any).on === 'function') {
+        (rzp as any).on('payment.failed', (resp: any) => {
+          const err = resp?.error ?? {};
+          const meta = err?.metadata ?? {};
+          void employerApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: meta.order_id || order.id,
+              razorpayPaymentId: meta.payment_id,
+              failureCode: err.code,
+              failureReason: err.description || err.reason || 'Payment failed at gateway',
+              cancelledByUser: false,
+            })
+            .catch(() => {});
+          setError(err.description || 'Payment failed. Job remains a Normal Job.');
+        });
+      }
       rzp.open();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to initiate Hot Job upgrade.');

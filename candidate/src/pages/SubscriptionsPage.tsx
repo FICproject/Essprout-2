@@ -306,7 +306,31 @@ export default function SubscriptionsPage() {
             setBusyKey(null);
           }
         },
+        onFailure: (failure) => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: failure.orderId || rzpOrder.id,
+              razorpayPaymentId: failure.paymentId,
+              failureCode: failure.code,
+              failureReason: failure.description || failure.reason || 'Payment failed at gateway',
+              cancelledByUser: false,
+            })
+            .catch(() => {});
+          setStatusBanner({
+            text: failure.description || 'Payment failed. Please try again.',
+            tone: 'error',
+          });
+          setBusyKey(null);
+        },
         onDismiss: () => {
+          void candidateApi
+            .post('/payments/mark-failed', {
+              razorpayOrderId: rzpOrder.id,
+              failureCode: 'USER_CANCELLED',
+              failureReason: 'Payment cancelled by user',
+              cancelledByUser: true,
+            })
+            .catch(() => {});
           setStatusBanner({ text: 'Payment cancelled.', tone: 'error' });
           setBusyKey(null);
         },

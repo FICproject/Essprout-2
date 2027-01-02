@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { EmployerSubscriptionsView } from './components/EmployerSubscriptionsView';
 import { EmployerLeadExtractionView } from './components/EmployerLeadExtractionView';
+import { EmployerExecutiveHiringView } from './components/EmployerExecutiveHiringView';
 import { EmployerSupportView } from './components/EmployerSupportView';
 import { EmployerFullRegistrationForm } from './components/EmployerFullRegistrationForm';
 import {
@@ -32,6 +33,7 @@ import {
   EyeOff,
   Menu,
   X,
+  Crown,
 } from 'lucide-react';
 import {
   API_URL,
@@ -605,6 +607,12 @@ function getNavItems(user: PortalSessionUser): NavItem[] {
         name: 'Find Leads',
         href: '/employer/lead-extraction',
         icon: UserCheck,
+        allowed: true,
+      },
+      {
+        name: 'Executive Hiring',
+        href: '/employer/executive-hiring',
+        icon: Crown,
         allowed: true,
       },
       {
@@ -1367,6 +1375,14 @@ function App() {
             element={
               <RoleGuard allowed={isEmployer} fallback={defaultRoute}>
                 <EmployerLeadExtractionView />
+              </RoleGuard>
+            }
+          />
+          <Route
+            path="/employer/executive-hiring"
+            element={
+              <RoleGuard allowed={isEmployer} fallback={defaultRoute}>
+                <EmployerExecutiveHiringView />
               </RoleGuard>
             }
           />

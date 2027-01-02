@@ -42,4 +42,12 @@ export const env = {
   CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY ?? '',
   CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET ?? '',
   CLOUDINARY_FOLDER: process.env.CLOUDINARY_FOLDER ?? 'essprout',
+  EMAIL_HOST: cleanEnv(process.env.EMAIL_HOST),
+  EMAIL_PORT: Number(process.env.EMAIL_PORT ?? 587) || 587,
+  EMAIL_SECURE: cleanEnv(process.env.EMAIL_SECURE).toLowerCase() === 'true',
+  EMAIL_USER: cleanEnv(process.env.EMAIL_USER),
+  EMAIL_PASSWORD: cleanEnv(process.env.EMAIL_PASSWORD),
+  EMAIL_FROM: cleanEnv(process.env.EMAIL_FROM) || cleanEnv(process.env.EMAIL_USER) || 'noreply@essprout.com',
+  EXECUTIVE_HIRING_NOTIFY_EMAIL:
+    cleanEnv(process.env.EXECUTIVE_HIRING_NOTIFY_EMAIL) || 'gowrishankar@essprout.com',
 };

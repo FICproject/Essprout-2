@@ -28,6 +28,12 @@ export interface IPayment extends Document {
   status: PaymentStatus;
   invoiceNumber: string;
   paidAt?: Date;
+  failedAt?: Date;
+  failureCode?: string;
+  failureReason?: string;
+  cancelledByUser?: boolean;
+  gatewayStatus?: string;
+  lastSyncedAt?: Date;
   refundStatus:
     | 'not_applicable'
     | 'refund_pending'
@@ -97,6 +103,12 @@ const paymentSchema = new Schema<IPayment>(
     },
     invoiceNumber: { type: String, required: true, unique: true },
     paidAt: { type: Date },
+    failedAt: { type: Date },
+    failureCode: { type: String, trim: true },
+    failureReason: { type: String, trim: true },
+    cancelledByUser: { type: Boolean, default: false },
+    gatewayStatus: { type: String, trim: true },
+    lastSyncedAt: { type: Date },
     refundStatus: {
       type: String,
       enum: [
