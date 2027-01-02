@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Check, RefreshCw } from 'lucide-react';
+import { Check, RefreshCw, Crown } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { formatINR } from '@essprout/utils';
 import { employerApi } from '../lib/api';
 
@@ -23,8 +24,8 @@ function loadRazorpay(): Promise<boolean> {
 
 const CATEGORIES = [
   { key: 'job_posting', title: 'Job Posting' },
-  { key: 'candidate_access', title: 'Candidate Database Access' },
-  { key: 'combo', title: 'Combined Packages' },
+  { key: 'candidate_access', title: 'Candidates Database Access' },
+  { key: 'combo', title: 'Combined Plan' },
 ];
 
 export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullName?: string; email?: string } }) {
@@ -399,9 +400,11 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
                         : 0;
                       const total = Number(plan.totalPriceINR ?? base + gst);
                       const badge =
-                        cat.key === 'combo'
+                        plan.code === 'emp_job_2'
                           ? 'Save ₹299'
-                          : plan.code === 'emp_job_2'
+                          : plan.code === 'emp_cand_views_100' ||
+                            plan.code === 'emp_combo_1_60' ||
+                            plan.code === 'emp_combo_2_100'
                           ? 'Save ₹499'
                           : plan.code === 'emp_hot_2'
                           ? 'Save ₹399'
@@ -454,6 +457,34 @@ export function EmployerSubscriptionsView({ user }: { user: { id?: string; fullN
             })}
           </div>
         )}
+
+        <div className="pt-2">
+          <h3 className="mb-4 font-serif text-lg font-bold text-[#151515]">
+            Executive Hiring / Leadership Hiring
+          </h3>
+          <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#2C4364] bg-white p-6 shadow-sm sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EAEFF5] text-[#2C4364]">
+                <Crown className="h-5 w-5" />
+              </div>
+              <div>
+                <h4 className="font-serif text-xl font-bold text-[#151515]">1 Hiring</h4>
+                <p className="mt-0.5 text-sm font-semibold text-[#2C4364]">
+                  Professional Charges: 10 - 12% On Annual CTC + GST
+                </p>
+                <p className="mt-1 text-xs text-[#5C6460]">
+                  Dedicated end-to-end hiring for leadership and critical roles, including screening, coordination, and offer support.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/employer/support"
+              className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#2C4364] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1F3048]"
+            >
+              Enquire Now
+            </Link>
+          </div>
+        </div>
       </section>
 
       {/* 3. Purchase History */}

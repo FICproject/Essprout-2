@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, ArrowLeft, Sparkles, Briefcase, Users, Layers } from 'lucide-react';
+import { Check, ArrowLeft, Sparkles, Briefcase, Users, Layers, Crown } from 'lucide-react';
 import { formatINR } from '@essprout/utils';
 import { candidateApi } from '../lib/api';
 
@@ -46,13 +46,13 @@ const EMPLOYER_CATEGORIES: Array<{
   },
   {
     key: 'candidate_access',
-    title: 'Candidate Database Access',
+    title: 'Candidates Database Access',
     subtitle: 'Search curated candidates and unlock profiles & resumes.',
     icon: 'users',
   },
   {
     key: 'combo',
-    title: 'Combined Packages',
+    title: 'Combined Plan',
     subtitle: 'Best value packages combining job postings and candidate profile views.',
     icon: 'layers',
   },
@@ -90,7 +90,7 @@ const FREE_CANDIDATE_PLAN: ApiPlan = {
 
 function readCachedPlans(audience: 'candidate' | 'employer'): ApiPlan[] | null {
   try {
-    const raw = sessionStorage.getItem(`essprout_plans_v2_${audience}`);
+    const raw = sessionStorage.getItem(`essprout_plans_v3_${audience}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
@@ -132,7 +132,7 @@ export default function PlanSelectionPage() {
         }
         setPlans(fetched);
         try {
-          sessionStorage.setItem(`essprout_plans_v2_${targetAudience}`, JSON.stringify(fetched));
+          sessionStorage.setItem(`essprout_plans_v3_${targetAudience}`, JSON.stringify(fetched));
         } catch {
           // ignore storage quota errors
         }
@@ -169,9 +169,11 @@ export default function PlanSelectionPage() {
     const totalPrice = Number(plan.totalPriceINR ?? basePrice + gstAmount);
 
     const badge =
-      plan.category === 'combo'
+      plan.code === 'emp_job_2'
         ? 'Save ₹299'
-        : plan.code === 'emp_job_2'
+        : plan.code === 'emp_cand_views_100' ||
+          plan.code === 'emp_combo_1_60' ||
+          plan.code === 'emp_combo_2_100'
         ? 'Save ₹499'
         : plan.code === 'emp_hot_2'
         ? 'Save ₹399'
@@ -307,7 +309,7 @@ export default function PlanSelectionPage() {
       <main className="mx-auto max-w-6xl px-6 py-12">
         <div className="text-center">
           <span className="inline-block rounded-full bg-[#E6F5ED] px-3 py-1 text-xs font-semibold text-[#056B3C]">
-            {isEmployer ? 'Employer Plans' : 'I am Looking for a Job'}
+            {isEmployer ? 'I am Hiring' : 'I am Looking for a Job'}
           </span>
           <h1 className="mt-3 font-serif text-4xl font-bold text-[#151515]">
             {isEmployer ? 'Choose Your Employer Plan' : 'Choose Your Job Seeker Plan'}
@@ -354,6 +356,57 @@ export default function PlanSelectionPage() {
                 </section>
               );
             })}
+
+            <section className="mx-auto max-w-4xl">
+              <div className="mb-5 text-center">
+                <h2 className="font-serif text-2xl font-bold text-[#151515]">
+                  Executive Hiring / Leadership Hiring
+                </h2>
+                <p className="mt-1 text-xs text-[#5C6460]">
+                  Dedicated end-to-end hiring for senior leadership and critical roles.
+                </p>
+              </div>
+              <div className="mx-auto max-w-xl rounded-3xl border-2 border-[#079B55] bg-white p-7 shadow-sm transition hover:shadow-md">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#E6F5ED] text-[#079B55]">
+                  <Crown className="h-5 w-5" />
+                </div>
+                <h3 className="mt-4 font-serif text-2xl font-bold text-[#151515]">1 Hiring</h3>
+                <p className="mt-1.5 text-xs text-[#5C6460]">
+                  Tailored leadership search handled by senior recruitment specialists.
+                </p>
+                <div className="mt-4 border-y border-[#E2E6E3]/80 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[#056B3C]">
+                    Professional Charges
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-[#151515]">
+                    10 - 12% On Annual CTC + GST
+                  </p>
+                </div>
+                <ul className="mt-4 space-y-2">
+                  {[
+                    'Dedicated Executive & Leadership Search',
+                    'Curated shortlist with thorough screening',
+                    'Stakeholder & interview coordination',
+                    'End-to-end offer & joining support',
+                  ].map((feat) => (
+                    <li key={feat} className="flex items-start gap-2 text-xs text-[#151515]">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#079B55]" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.setItem('essprout_selected_plan', 'emp_executive_hiring');
+                    navigate('/employer/register?plan=emp_executive_hiring');
+                  }}
+                  className="mt-7 w-full rounded-xl bg-[#079B55] px-4 py-3 text-xs font-semibold text-white transition hover:bg-[#056B3C]"
+                >
+                  Request Executive Hiring
+                </button>
+              </div>
+            </section>
           </div>
         ) : (
           <div className="mx-auto mt-10 grid max-w-4xl gap-6 md:grid-cols-2">

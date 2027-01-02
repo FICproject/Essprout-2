@@ -366,11 +366,15 @@ export default function EmployerRegisterPage() {
           <Link to="/plans/employer" className="text-xs font-semibold text-[#079B55] hover:underline">
             ← Back to Plans
           </Link>
-          {selectedPlan && (
+          {selectedPlan ? (
             <span className="rounded-full bg-[#E6F5ED] px-3 py-1 text-[11px] font-semibold text-[#056B3C]">
               Plan: {selectedPlan.name} ({formatINR(totalPayable)})
             </span>
-          )}
+          ) : selectedPlanCode === 'emp_executive_hiring' ? (
+            <span className="rounded-full bg-[#E6F5ED] px-3 py-1 text-[11px] font-semibold text-[#056B3C]">
+              Executive Hiring (10 - 12% On Annual CTC + GST)
+            </span>
+          ) : null}
         </div>
 
         <div className="mt-4 flex items-center gap-3">
